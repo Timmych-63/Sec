@@ -1,0 +1,2 @@
+public-notes: hello from the data dir
+version-note: this file is meant to be served by /api/files?name=legit.txt
