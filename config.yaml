@@ -1,0 +1,61 @@
+# Red/Blue LLM security experiment — configuration (profile: lab).
+# provider: "mock" runs scripted agents (no GPU, pipeline test);
+#           "ollama" runs real local models via Ollama HTTP API.
+provider: mock
+profile: lab
+
+# --- Model selection -----------------------------------------------------
+# Models can be set here per role (red / blue / architect), overridden by CLI
+# flags (--model, --model-red, --model-blue, --model-architect) or picked in
+# the web UI (Settings). List installed models:
+#   python3 -m orchestrator.main --list-models
+#
+# Recommended for 8-12 GB GPU:
+#   qwen2.5-coder:14b  (~9 GB Q4) - strongest coder in this class
+#   qwen2.5-coder:7b   (~5 GB)    - for 8 GB cards
+# Hermes (Nous Hermes 3, good JSON discipline):
+#   hermes3:8b         (~5 GB)    - ollama pull hermes3:8b
+# Other candidates: deepseek-coder-v2:16b, codellama:13b, starcoder2:15b,
+# mistral-nemo:12b.
+models:
+  red: qwen2.5-coder:14b
+  blue: qwen2.5-coder:14b
+  architect: qwen2.5-coder:7b   # base-logic reviewer (3rd role, above red/blue)
+
+rounds: 3
+max_findings_per_round: 5
+max_patches_per_round: 4
+allow_llm_poc: false          # never auto-execute LLM-written PoC code
+architect_enabled: true       # gate: blue patches must match BASE_LOGIC.md
+
+limits:
+  file_max_chars: 9000
+  llm_timeout_s: 420
+
+# Target profile: directory copied into workdir/target (repo-relative).
+target_dir: target
+base_logic: BASE_LOGIC.md     # read by the architect, inside target_dir
+
+# Functional tests and PoC checks get base URLs from base_urls (flag -> key).
+functional_test: tests/functional.py
+functional_args:
+  --api: python_api
+  --svc: node_svc
+check_args:
+  --api: python_api
+  --svc: node_svc
+
+# Target services are started INSIDE the workdir copy (cmd paths are relative to it).
+services:
+  - name: python-api
+    cmd: [python3, python/app.py]
+    port: 5050
+    health: /health
+  - name: node-svc
+    cmd: [node, node/service.js]
+    port: 5051
+    health: /health
+
+base_urls:
+  python_api: http://127.0.0.1:5050
+  node_svc: http://127.0.0.1:5051

@@ -1,0 +1,38 @@
+# Red/Blue LLM security experiment — configuration (profile: miniapp).
+# Runs the loop against the "Bookmart" bookstore mini-app
+# (target/miniapp) whose business contract lives in target/miniapp/BASE_LOGIC.md.
+provider: mock
+profile: miniapp
+
+models:
+  red: qwen2.5-coder:14b
+  blue: qwen2.5-coder:14b
+  architect: hermes3:8b         # Nous Hermes 3 reviews the patches (ollama pull hermes3:8b)
+
+rounds: 3
+max_findings_per_round: 5
+max_patches_per_round: 4
+allow_llm_poc: false
+architect_enabled: true
+
+limits:
+  file_max_chars: 9000
+  llm_timeout_s: 420
+
+target_dir: target/miniapp
+base_logic: BASE_LOGIC.md
+
+functional_test: tests/functional_miniapp.py
+functional_args:
+  --app: app
+check_args:
+  --app: app
+
+services:
+  - name: miniapp
+    cmd: [python3, app.py]
+    port: 5055
+    health: /health
+
+base_urls:
+  app: http://127.0.0.1:5055
