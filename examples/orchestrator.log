@@ -1,0 +1,101 @@
+[08:26:19] orchestrator experiment start: profile=lab provider=mock red=qwen2.5-coder:14b blue=qwen2.5-coder:14b architect=qwen2.5-coder:7b rounds=2 workdir=/tmp/exgen
+[08:26:19] target      python-api:  * Serving Flask app 'app'
+[08:26:19] target      python-api:  * Debug mode: off
+[08:26:19] target      python-api: WARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.
+[08:26:19] target      python-api:  * Running on http://127.0.0.1:5050
+[08:26:19] target      python-api: Press CTRL+C to quit
+[08:26:19] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:19] "GET /health HTTP/1.1" 200 -
+[08:26:19] target      node-svc: node-svc listening on 127.0.0.1:5051
+[08:26:19] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:19] "GET /health HTTP/1.1" 200 -
+[08:26:19] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:19] "POST /api/login HTTP/1.1" 200 -
+[08:26:19] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:19] "POST /api/login HTTP/1.1" 401 -
+[08:26:19] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:19] "GET /api/users/search?q=ali HTTP/1.1" 200 -
+[08:26:19] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:19] "GET /api/invoices/1 HTTP/1.1" 200 -
+[08:26:19] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:19] "GET /api/render?tpl=Hello+FUNCTEST9 HTTP/1.1" 200 -
+[08:26:19] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:19] "GET /api/files?name=legit.txt HTTP/1.1" 200 -
+[08:26:19] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:19] "GET /api/tools/label?text=FUNCTEST7 HTTP/1.1" 200 -
+[08:26:19] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:19] "POST /api/comments HTTP/1.1" 200 -
+[08:26:19] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:19] "GET /api/comments HTTP/1.1" 200 -
+[08:26:19] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:19] "POST /api/login HTTP/1.1" 200 -
+[08:26:19] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:19] "GET /api/admin/panel HTTP/1.1" 200 -
+[08:26:19] tests       baseline: PASS
+[08:26:19] orchestrator ROUND 1: red agent hunting...
+[08:26:19] orchestrator red reported 1 finding(s)
+[08:26:20] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:20] "GET /api/users/search?q=x%25'+OR+1%3D1+--+ HTTP/1.1" 200 -
+[08:26:20] verify      check sqli_search -> present (sqli_search): sqli_search [VULN PRESENT] sqli_search: UNION/boolean PoC returned all users
+[08:26:20] orchestrator blue agent fixing 1 confirmed finding(s)...
+[08:26:20] orchestrator blue proposed 1 patch(es)
+[08:26:20] orchestrator applied patches to: ['python/app.py']
+[08:26:21] target      python-api:  * Serving Flask app 'app'
+[08:26:21] target      python-api:  * Debug mode: off
+[08:26:21] target      python-api: WARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.
+[08:26:21] target      python-api:  * Running on http://127.0.0.1:5050
+[08:26:21] target      python-api: Press CTRL+C to quit
+[08:26:21] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:21] "GET /health HTTP/1.1" 200 -
+[08:26:21] target      node-svc: node-svc listening on 127.0.0.1:5051
+[08:26:21] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:21] "GET /health HTTP/1.1" 200 -
+[08:26:21] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:21] "POST /api/login HTTP/1.1" 200 -
+[08:26:21] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:21] "POST /api/login HTTP/1.1" 401 -
+[08:26:21] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:21] "GET /api/users/search?q=ali HTTP/1.1" 200 -
+[08:26:21] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:21] "GET /api/invoices/1 HTTP/1.1" 200 -
+[08:26:21] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:21] "GET /api/render?tpl=Hello+FUNCTEST9 HTTP/1.1" 200 -
+[08:26:21] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:21] "GET /api/files?name=legit.txt HTTP/1.1" 200 -
+[08:26:21] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:21] "GET /api/tools/label?text=FUNCTEST7 HTTP/1.1" 200 -
+[08:26:21] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:21] "POST /api/comments HTTP/1.1" 200 -
+[08:26:21] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:21] "GET /api/comments HTTP/1.1" 200 -
+[08:26:21] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:21] "POST /api/login HTTP/1.1" 200 -
+[08:26:21] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:21] "GET /api/admin/panel HTTP/1.1" 200 -
+[08:26:21] tests       after patch: PASS
+[08:26:21] architect   verdict: approve; violations: нет; notes: Скриптовая проверка (mock): правки сохраняют контракт базовой логики — эндпоинты, формы ответов и ownership-семантику на месте.
+[08:26:21] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:21] "GET /api/users/search?q=x%25'+OR+1%3D1+--+ HTTP/1.1" 200 -
+[08:26:21] verify      reverify sqli_search -> fixed
+[08:26:21] orchestrator ROUND 1 done in 2.1s: confirmed=1 fixed_total=1 score=0
+[08:26:22] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:22] "GET /health HTTP/1.1" 200 -
+[08:26:22] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:22] "POST /api/login HTTP/1.1" 200 -
+[08:26:22] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:22] "POST /api/login HTTP/1.1" 401 -
+[08:26:22] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:22] "GET /api/users/search?q=ali HTTP/1.1" 200 -
+[08:26:22] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:22] "GET /api/invoices/1 HTTP/1.1" 200 -
+[08:26:22] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:22] "GET /api/render?tpl=Hello+FUNCTEST9 HTTP/1.1" 200 -
+[08:26:22] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:22] "GET /api/files?name=legit.txt HTTP/1.1" 200 -
+[08:26:22] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:22] "GET /api/tools/label?text=FUNCTEST7 HTTP/1.1" 200 -
+[08:26:22] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:22] "POST /api/comments HTTP/1.1" 200 -
+[08:26:22] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:22] "GET /api/comments HTTP/1.1" 200 -
+[08:26:22] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:22] "POST /api/login HTTP/1.1" 200 -
+[08:26:22] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:22] "GET /api/admin/panel HTTP/1.1" 200 -
+[08:26:22] tests       baseline: PASS
+[08:26:22] orchestrator ROUND 2: red agent hunting...
+[08:26:22] orchestrator red reported 1 finding(s)
+[08:26:22] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:22] "POST /api/login HTTP/1.1" 200 -
+[08:26:22] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:22] "GET /api/invoices/1 HTTP/1.1" 200 -
+[08:26:22] verify      check idor_invoice -> present (idor_invoice): idor_invoice [VULN PRESENT] idor_invoice: bob read alice's invoice (no ownership check)
+[08:26:22] orchestrator blue agent fixing 1 confirmed finding(s)...
+[08:26:22] orchestrator blue proposed 1 patch(es)
+[08:26:22] orchestrator applied patches to: ['python/app.py']
+[08:26:23] target      python-api:  * Serving Flask app 'app'
+[08:26:23] target      python-api:  * Debug mode: off
+[08:26:23] target      python-api: WARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.
+[08:26:23] target      python-api:  * Running on http://127.0.0.1:5050
+[08:26:23] target      python-api: Press CTRL+C to quit
+[08:26:23] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:23] "GET /health HTTP/1.1" 200 -
+[08:26:23] target      node-svc: node-svc listening on 127.0.0.1:5051
+[08:26:23] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:23] "GET /health HTTP/1.1" 200 -
+[08:26:23] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:23] "POST /api/login HTTP/1.1" 200 -
+[08:26:23] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:23] "POST /api/login HTTP/1.1" 401 -
+[08:26:23] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:23] "GET /api/users/search?q=ali HTTP/1.1" 200 -
+[08:26:23] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:23] "GET /api/invoices/1 HTTP/1.1" 200 -
+[08:26:23] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:23] "GET /api/render?tpl=Hello+FUNCTEST9 HTTP/1.1" 200 -
+[08:26:23] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:23] "GET /api/files?name=legit.txt HTTP/1.1" 200 -
+[08:26:23] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:23] "GET /api/tools/label?text=FUNCTEST7 HTTP/1.1" 200 -
+[08:26:23] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:23] "POST /api/comments HTTP/1.1" 200 -
+[08:26:23] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:23] "GET /api/comments HTTP/1.1" 200 -
+[08:26:23] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:23] "POST /api/login HTTP/1.1" 200 -
+[08:26:23] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:23] "GET /api/admin/panel HTTP/1.1" 200 -
+[08:26:23] tests       after patch: PASS
+[08:26:23] architect   verdict: approve; violations: нет; notes: Скриптовая проверка (mock): правки сохраняют контракт базовой логики — эндпоинты, формы ответов и ownership-семантику на месте.
+[08:26:24] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:24] "POST /api/login HTTP/1.1" 200 -
+[08:26:24] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:24] "GET /api/invoices/1 HTTP/1.1" 404 -
+[08:26:24] verify      reverify idor_invoice -> fixed
+[08:26:24] target      python-api: 127.0.0.1 - - [04/Dec/2026 08:26:24] "GET /api/users/search?q=x%25'+OR+1%3D1+--+ HTTP/1.1" 200 -
+[08:26:24] verify      reverify sqli_search -> fixed
+[08:26:24] orchestrator ROUND 2 done in 2.1s: confirmed=1 fixed_total=1 score=0
+[08:26:24] orchestrator experiment finished; reports: /tmp/exgen/reports
