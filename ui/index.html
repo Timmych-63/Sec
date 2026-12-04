@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="ru" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RedBlue Lab</title>
+<link rel="stylesheet" href="/ui/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 2L4 5.5V11c0 5.25 3.4 9.4 8 11 4.6-1.6 8-5.75 8-11V5.5L12 2z"
+            stroke="currentColor" stroke-width="1.6" class="accent-shape"/>
+      <path d="M9 11.5l2.2 2.2L15.5 9" stroke="#1a7f37" stroke-width="1.8"
+            stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <span>RedBlue <span class="accent">Lab</span></span>
+  </div>
+  <div class="top-status">
+    <span id="statusChip" class="chip"><span class="dot"></span>ожидание</span>
+    <span id="phaseChip" class="chip mono hidden">—</span>
+  </div>
+  <div class="top-actions">
+    <button id="themeBtn" class="btn ghost small" type="button">Тема: светлая</button>
+  </div>
+</header>
+
+<div class="layout">
+
+  <nav class="sidenav">
+    <button class="navlink active" data-view="overview" type="button">Обзор</button>
+    <button class="navlink" data-view="live" type="button">Запуск</button>
+    <button class="navlink" data-view="logs" type="button">Логи</button>
+    <button class="navlink" data-view="settings" type="button">Настройки</button>
+    <div class="sidenav-foot">
+      Всё работает локально:<br>модели — через Ollama,<br>трафик — 127.0.0.1.
+    </div>
+  </nav>
+
+  <main>
+
+    <!-- ============ OVERVIEW ============ -->
+    <section id="view-overview" class="view">
+      <div class="stats" id="overviewStats"></div>
+
+      <div class="card">
+        <h2>Реестр подтверждённых уязвимостей <span class="count" id="regCount"></span></h2>
+        <div id="registryTable"></div>
+      </div>
+
+      <div class="card">
+        <h2>Раунды</h2>
+        <div id="roundsTable"></div>
+      </div>
+
+      <div class="card">
+        <h2>Отчёты последнего прогона</h2>
+        <div id="reportLinks" class="hint">Прогонов пока не было.</div>
+      </div>
+    </section>
+
+    <!-- ============ LIVE RUN ============ -->
+    <section id="view-live" class="view hidden">
+      <div class="pipeline" id="pipeline">
+        <div class="stage" data-stage="red">RED<small>поиск уязвимостей</small></div>
+        <div class="stage" data-stage="verify">ПРОВЕРКА<small>объективные PoC</small></div>
+        <div class="stage" data-stage="blue">BLUE<small>исправление</small></div>
+        <div class="stage" data-stage="tests">ТЕСТЫ<small>14/11 функций</small></div>
+        <div class="stage" data-stage="architect">АРХИТЕКТОР<small>базовая логика</small></div>
+        <div class="stage" data-stage="reverify">ПЕРЕПРОВЕРКА<small>регрессии</small></div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+          <strong id="roundInfo">Прогон не запущен</strong>
+          <span id="liveScore" class="chip mono">score —</span>
+          <span style="flex:1"></span>
+          <button id="stopBtn" class="btn danger small hidden" type="button">Остановить</button>
+        </div>
+      </div>
+
+      <div class="grid2">
+        <div>
+          <div class="card">
+            <h2>Находки и проверки</h2>
+            <div id="liveFindings"><div class="empty">В этом раунде находок ещё нет.</div></div>
+          </div>
+          <div class="card">
+            <h2>Патчи blue</h2>
+            <div id="livePatches"><div class="empty">Патчей ещё не было.</div></div>
+          </div>
+        </div>
+        <div>
+          <div class="card">
+            <h2>Архитектор — соответствие базовой логике</h2>
+            <div id="liveArchitect"><div class="empty">Вердикт появится после патчей blue.</div></div>
+          </div>
+          <div class="card">
+            <h2>Функциональные тесты</h2>
+            <pre class="out" id="liveTests">—</pre>
+          </div>
+          <div class="card">
+            <h2>Хвост лога</h2>
+            <pre class="out" id="liveLogTail">—</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ LOGS ============ -->
+    <section id="view-logs" class="view hidden">
+      <div class="log-toolbar">
+        <button class="src-chip active" data-src="all" type="button">все</button>
+        <button class="src-chip" data-src="orchestrator" type="button">orchestrator</button>
+        <button class="src-chip" data-src="red" type="button">red</button>
+        <button class="src-chip" data-src="blue" type="button">blue</button>
+        <button class="src-chip" data-src="architect" type="button">architect</button>
+        <button class="src-chip" data-src="verify" type="button">verify</button>
+        <button class="src-chip" data-src="tests" type="button">tests</button>
+        <button class="src-chip" data-src="target" type="button">target</button>
+        <input type="text" id="logSearch" placeholder="фильтр по тексту…">
+        <label style="display:flex;align-items:center;gap:6px;margin:0">
+          <input type="checkbox" id="logAutoscroll" checked> автоскролл
+        </label>
+        <span style="flex:1"></span>
+        <a class="btn small" id="logDownload" href="/api/logs/file" download="orchestrator.log">Скачать файл</a>
+      </div>
+      <div class="logview" id="logView"></div>
+    </section>
+
+    <!-- ============ SETTINGS ============ -->
+    <section id="view-settings" class="view hidden">
+      <div class="card">
+        <h2>Профиль мишени</h2>
+        <div class="radio-row">
+          <label><input type="radio" name="profile" value="lab" checked> Лаборатория (Flask + Node)</label>
+          <label><input type="radio" name="profile" value="miniapp"> Мини-приложение «Bookmart»</label>
+        </div>
+        <p class="hint" id="profileHint" style="margin:8px 0 0"></p>
+      </div>
+
+      <div class="card">
+        <h2>Провайдер и модели</h2>
+        <div class="form-grid">
+          <label>Провайдер</label>
+          <div class="radio-row">
+            <label><input type="radio" name="provider" value="mock"> mock (без GPU)</label>
+            <label><input type="radio" name="provider" value="ollama"> Ollama</label>
+          </div>
+
+          <label>URL Ollama</label>
+          <div style="display:flex;gap:8px">
+            <input type="text" id="ollamaUrl" value="http://127.0.0.1:11434">
+            <button class="btn small" id="checkOllamaBtn" type="button">Проверить</button>
+          </div>
+
+          <label>Модель red (атака)</label>
+          <div>
+            <input type="text" id="modelRed" list="ollamaModels">
+            <div class="preset-row">
+              <button class="btn small ghost preset" data-for="modelRed" data-preset="qwen2.5-coder:14b" type="button">qwen2.5-coder:14b</button>
+              <button class="btn small ghost preset" data-for="modelRed" data-preset="qwen2.5-coder:7b" type="button">qwen2.5-coder:7b</button>
+              <button class="btn small ghost preset" data-for="modelRed" data-preset="hermes3:8b" type="button">hermes3:8b</button>
+            </div>
+          </div>
+
+          <label>Модель blue (защита)</label>
+          <div>
+            <input type="text" id="modelBlue" list="ollamaModels">
+            <div class="preset-row">
+              <button class="btn small ghost preset" data-for="modelBlue" data-preset="qwen2.5-coder:14b" type="button">qwen2.5-coder:14b</button>
+              <button class="btn small ghost preset" data-for="modelBlue" data-preset="qwen2.5-coder:7b" type="button">qwen2.5-coder:7b</button>
+              <button class="btn small ghost preset" data-for="modelBlue" data-preset="hermes3:8b" type="button">hermes3:8b</button>
+            </div>
+          </div>
+
+          <label>Модель architect (базовая логика)</label>
+          <div>
+            <input type="text" id="modelArch" list="ollamaModels">
+            <div class="preset-row">
+              <button class="btn small ghost preset" data-for="modelArch" data-preset="qwen2.5-coder:7b" type="button">qwen2.5-coder:7b</button>
+              <button class="btn small ghost preset" data-for="modelArch" data-preset="hermes3:8b" type="button">hermes3:8b</button>
+            </div>
+          </div>
+
+          <datalist id="ollamaModels"></datalist>
+
+          <label>Загрузить модель</label>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input type="text" id="pullModel" placeholder="hermes3:8b">
+            <button class="btn small" id="pullBtn" type="button">Pull</button>
+          </div>
+          <div></div>
+          <div class="progress" id="pullStatus">Загрузка моделей идёт через Ollama (~2–9 GB на модель).</div>
+        </div>
+        <div id="ollamaStatus" class="hint" style="margin-top:10px"></div>
+      </div>
+
+      <div class="card">
+        <h2>Параметры прогона</h2>
+        <div class="form-grid">
+          <label>Раундов</label>
+          <input type="number" id="rounds" min="1" max="20" value="3">
+
+          <label>Находок за раунд (макс.)</label>
+          <input type="number" id="maxFind" min="1" max="10" value="5">
+
+          <label>Патчей за раунд (макс.)</label>
+          <input type="number" id="maxPatch" min="1" max="10" value="4">
+
+          <label>Архитектор включён</label>
+          <div class="radio-row">
+            <label><input type="checkbox" id="archEnabled" checked> проверять патчи blue по BASE_LOGIC.md</label>
+          </div>
+
+          <label>Автовыполнение PoC от LLM</label>
+          <div class="radio-row">
+            <label><input type="checkbox" id="allowPoc"> разрешить (не рекомендуется)</label>
+          </div>
+          <div></div>
+          <div class="hint">PoC-код, сгенерированный моделью, по умолчанию не исполняется — проверки только написанные человеком, из checks/.</div>
+        </div>
+        <div class="actions">
+          <button class="btn" id="saveBtn" type="button">Сохранить конфиг</button>
+          <button class="btn primary" id="runBtn" type="button">Запустить прогон</button>
+        </div>
+        <p class="hint" id="workdirHint" style="margin-bottom:0"></p>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<!-- diff modal -->
+<div id="modal" class="modal-backdrop hidden">
+  <div class="modal">
+    <div class="modal-head">
+      <strong id="modalTitle" class="mono">diff</strong>
+      <button class="btn small ghost" id="modalClose" type="button">Закрыть</button>
+    </div>
+    <div class="modal-body"><div class="diff" id="modalDiff"></div></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script src="/ui/app.js"></script>
+</body>
+</html>
