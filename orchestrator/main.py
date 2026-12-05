@@ -473,7 +473,18 @@ def main():
     args = ap.parse_args()
 
     if args.list_models:
-        cfg_probe = {"ollama_url": cfgmod.DEFAULTS["ollama_url"]}
+        # Probe the endpoint configured in the config file (NOT just the
+        # built-in default) so non-standard ports like :11435 work out of the box.
+        probe_url = cfgmod.DEFAULTS["ollama_url"]
+        try:
+            probe_path = (args.config if os.path.isabs(args.config)
+                          else os.path.join(os.path.dirname(os.path.dirname(
+                              os.path.abspath(__file__))), args.config))
+            if os.path.isfile(probe_path):
+                probe_url = cfgmod.load(probe_path).get("ollama_url") or probe_url
+        except Exception:
+            pass
+        cfg_probe = {"ollama_url": probe_url}
         try:
             installed = _installed(cfg_probe)
         except RuntimeError:
@@ -483,7 +494,7 @@ def main():
             sys.exit(1)
         print("Модели в Ollama (%s):" % cfg_probe["ollama_url"])
         for n, s in installed:
-            print("  %-34s %s" % (n, _fmt_size(s)))
+            print("  %-60s %s" % (n, _fmt_size(s)))
         return
 
     if not args.workdir:
