@@ -1,15 +1,17 @@
-"""Red (attack) and Blue (fix) agents built on top of the LLM client."""
+"""Red (attack) and Blue (fix) agents built on top of the LLM client.
+
+Source context comes from the project index (plan item 3): files are ranked
+and packed into the prompt budget; big files are symbol-sliced instead of
+truncated mid-line. Replies go through strict JSON validation (plan item 2).
+"""
 import json
 import os
 
-from .llm import parse_json_object
+from .codeindex import files_block
 from .logs import logger
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROMPT_DIR = os.path.join(ROOT, "prompts")
-
-CODE_EXTS = (".py", ".js", ".html", ".yaml", ".yml", ".json", ".md")
-SKIP_DIRS = {".git", "__pycache__", "node_modules", "data", "logs"}
 
 
 def _tpl(name):
@@ -17,33 +19,7 @@ def _tpl(name):
         return f.read()
 
 
-def collect_files(target_dir, max_chars):
-    files = {}
-    for dp, dn, fn in os.walk(target_dir):
-        dn[:] = [d for d in dn if d not in SKIP_DIRS]
-        for f in sorted(fn):
-            if not f.endswith(CODE_EXTS) or f.endswith(".db"):
-                continue
-            path = os.path.join(dp, f)
-            rel = os.path.relpath(path, target_dir).replace(os.sep, "/")
-            try:
-                text = open(path, encoding="utf-8", errors="replace").read()
-            except OSError:
-                continue
-            if len(text) > max_chars:
-                text = text[:max_chars] + "\n... [TRUNCATED]"
-            files[rel] = text
-    return files
-
-
-def _files_block(files):
-    parts = []
-    for rel, text in files.items():
-        parts.append("### FILE: %s\n```\n%s\n```" % (rel, text))
-    return "\n".join(parts)
-
-
-def _normalize(finding, max_idx):
+def _normalize(finding):
     f = {
         "id": str(finding.get("id", "")).strip().lower().replace(" ", "_")[:60],
         "title": str(finding.get("title", ""))[:200],
@@ -60,58 +36,95 @@ def _normalize(finding, max_idx):
     return f
 
 
-def red(cfg, client, state, target_dir):
+def red(cfg, client, state, target_dir, round_n=None):
     """Returns a list of normalized findings (possibly empty)."""
-    limits = cfg["limits"]
-    files = collect_files(target_dir, limits["file_max_chars"])
+    ctx = cfg.get("context") or {}
+    referenced = {v.get("file") for v in state["registry"].values() if v.get("file")}
+    block, stats, _index = files_block(
+        target_dir,
+        budget_chars=ctx.get("budget_chars"),
+        file_max_chars=ctx.get("file_max_chars"),
+        referenced=referenced or None,
+    )
+    logger.log("red", "context: %d/%d file(s) packed, %d chars (sliced %d, skipped %d)"
+               % (stats["files_in"], stats.get("files_total", stats["files_in"]),
+                  stats["chars"], stats["sliced"], stats["skipped"]))
     known = [
-        {"id": k, "title": v.get("title", ""), "status": v.get("status"), "severity": v.get("severity")}
+        {"id": k, "title": v.get("title", ""), "status": v.get("status"),
+         "severity": v.get("severity")}
         for k, v in state["registry"].items()
     ]
     system = _tpl("red_system.md")
     user = (
         _tpl("red_user.md")
-        .replace("{{FILES}}", _files_block(files))
+        .replace("{{FILES}}", block)
         .replace("{{KNOWN}}", json.dumps(known, ensure_ascii=False, indent=1))
     )
-    logger.log("red", "asking %s: %d file(s), %d chars of source"
-               % (cfg["models"]["red"], len(files), len(user)))
-    raw = client.chat(cfg["models"]["red"], system, user)
-    logger.log("red", "raw answer: %s" % raw[:1500])
-    data = parse_json_object(raw)
+    logger.log("red", "asking %s" % cfg["models"]["red"])
+    data = client.chat_json(cfg["models"]["red"], system, user, schema="red",
+                            role="red", phase="red", round_n=round_n)
     out, seen = [], set()
     for item in (data.get("findings") or [])[: cfg["max_findings_per_round"]]:
         if not isinstance(item, dict):
             continue
-        f = _normalize(item, cfg["max_findings_per_round"])
+        f = _normalize(item)
         if f["id"] and f["id"] not in seen:
             seen.add(f["id"])
             out.append(f)
     return out
 
 
-def blue(cfg, client, findings, target_dir):
-    """Returns a list of whole-file patches: [{"file", "content"}]."""
-    limits = cfg["limits"]
-    all_files = collect_files(target_dir, limits["file_max_chars"])
+def _normalize_patch(p):
+    """Accept both hunk patches and whole-file content (auto mode)."""
+    file = str(p.get("file", "")).replace("\\", "/").lstrip("/")
+    out = {"file": file}
+    hunks = p.get("hunks")
+    if isinstance(hunks, list) and hunks:
+        clean = []
+        for h in hunks[:40]:
+            if not isinstance(h, dict):
+                continue
+            search = str(h.get("search", ""))
+            replace = str(h.get("replace", ""))
+            if search:
+                clean.append({"search": search, "replace": replace})
+        if clean:
+            out["hunks"] = clean
+            return out
+    content = p.get("content")
+    if isinstance(content, str) and content:
+        out["content"] = content
+        return out
+    return None
+
+
+def blue(cfg, client, findings, target_dir, round_n=None):
+    """Returns a list of patches: [{"file", "hunks"| "content"}]."""
+    ctx = cfg.get("context") or {}
     referenced = {f["file"] for f in findings if f.get("file")}
-    picked = {rel: text for rel, text in all_files.items() if rel in referenced}
-    if not picked:  # fallback: give the whole (small) target
-        picked = all_files
+    block, stats, _index = files_block(
+        target_dir,
+        budget_chars=ctx.get("budget_chars"),
+        file_max_chars=ctx.get("file_max_chars"),
+        referenced=referenced or None,
+        findings=findings,
+    )
+    logger.log("blue", "context: %d file(s) packed, %d chars (sliced %d)"
+               % (stats["files_in"], stats["chars"], stats["sliced"]))
     system = _tpl("blue_system.md")
     user = (
         _tpl("blue_user.md")
         .replace("{{FINDINGS}}", json.dumps(findings, ensure_ascii=False, indent=1))
-        .replace("{{FILES}}", _files_block(picked))
+        .replace("{{FILES}}", block)
     )
     logger.log("blue", "asking %s to fix %d finding(s)"
                % (cfg["models"]["blue"], len(findings)))
-    raw = client.chat(cfg["models"]["blue"], system, user)
-    logger.log("blue", "raw answer (head): %s" % raw[:800])
-    data = parse_json_object(raw)
+    data = client.chat_json(cfg["models"]["blue"], system, user, schema="blue",
+                            role="blue", phase="blue", round_n=round_n)
     patches = []
     for p in (data.get("patches") or [])[: cfg["max_patches_per_round"]]:
-        if isinstance(p, dict) and p.get("file") and isinstance(p.get("content"), str):
-            patches.append({"file": str(p["file"]).replace("\\", "/").lstrip("/"),
-                            "content": p["content"]})
+        if isinstance(p, dict):
+            np = _normalize_patch(p)
+            if np:
+                patches.append(np)
     return patches

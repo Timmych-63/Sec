@@ -1,20 +1,20 @@
 """ARCHITECT - the senior reviewer standing above the red and blue agents.
 
-After blue applies patches and functional tests pass, the architect re-reads
-the changed files against the documented BASE LOGIC of the application
-(BASE_LOGIC.md in the target profile). Its verdict gates the round:
-  approve  -> patches stay, re-verification runs;
-  reject   -> patches are rolled back, violations are recorded.
+Order changed per plan item 6: the review happens BEFORE the patched code is
+executed. After blue's hunks are applied to the workdir copy, the architect
+reads the diffs against the documented BASE LOGIC and only on `approve` does
+the orchestrator restart the services and run the test suites:
+  reject -> rollback (the changed code never runs);
+  approve -> functional tests + independent base-logic tests -> re-verify.
 
 The review works on unified diffs (what exactly blue changed) plus the full
-base-logic contract, so it answers the question "do these edits still behave
-like the application we documented?" - not just "do the tests pass?".
+base-logic contract, so it answers "do these edits still behave like the
+application we documented?" - not just "do the tests pass?".
 """
 import json
 import os
 
 from .agents import _tpl
-from .llm import parse_json_object
 from .logs import logger
 
 
@@ -61,7 +61,7 @@ def _normalize(verdict):
     return out
 
 
-def review(cfg, client, findings, diffs, target_dir):
+def review(cfg, client, findings, diffs, target_dir, round_n=None):
     """LLM architect review. Returns the normalized verdict dict."""
     base_logic = _base_logic_text(cfg, target_dir)
     if not base_logic:
@@ -75,14 +75,8 @@ def review(cfg, client, findings, diffs, target_dir):
         .replace("{{FINDINGS}}", json.dumps(findings, ensure_ascii=False, indent=1)[:8000])
         .replace("{{DIFFS}}", _diffs_block(diffs)[:16000])
     )
-    logger.log("architect", "review: %d diff(s) against base logic" % len(diffs))
-    raw = client.chat(cfg["models"]["architect"], system, user)
-    logger.log("architect", "raw answer: %s" % raw[:1500])
-    data = parse_json_object(raw)
-    if not data:
-        return {"verdict": "reject", "notes": "Архитектор вернул нечитаемый ответ; "
-                "патчи откатены в соответствии с fail-closed политикой.",
-                "violations": [{"rule": "-", "file": "-", "severity": "high",
-                                "problem": "unparseable architect answer"}],
-                "rules_checked": []}
+    logger.log("architect", "review: %d diff(s) against base logic (до запуска кода)" % len(diffs))
+    data = client.chat_json(cfg["models"]["architect"], system, user,
+                            schema="architect", role="architect",
+                            phase="architect", round_n=round_n)
     return _normalize(data)
