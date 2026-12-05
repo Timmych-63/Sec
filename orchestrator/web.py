@@ -14,6 +14,7 @@ Endpoints:
   POST /api/stop            - cooperative stop between phases
   GET  /api/logs            - log ring buffer (after=<id>, source=)
   GET  /api/logs/file       - merged log file (text/plain)
+  GET  /api/diagnostics     - LLM call summary of the last run (plan item 8)
   GET  /api/diff            - unified diff of a patch (round, file)
   GET  /api/events          - SSE stream of live events
   GET  /api/ollama/models   - models installed in Ollama (url=)
@@ -84,13 +85,13 @@ def _load_state(workdir):
     return None
 
 
-def _run_thread(cfg, workdir):
+def _run_thread(cfg, workdir, resume=False):
     from .main import run_experiment
 
     def worker():
         RUN["status"] = "running"
         try:
-            state, status = run_experiment(cfg, workdir)
+            state, status = run_experiment(cfg, workdir, resume=resume)
             RUN["status"] = status
             RUN["last_state"] = state
         except Exception as e:
@@ -133,6 +134,14 @@ def api_state():
     workdir = RUN["workdir"] or _latest_workdir()
     state = _load_state(workdir) if workdir else None
     running = bool(RUN["thread"] and RUN["thread"].is_alive())
+    # resume is possible when the latest workdir for this profile has an
+    # unfinished run saved in state.json
+    can_resume = False
+    if not running and workdir and profile in os.path.basename(workdir):
+        st_ = state
+        can_resume = bool(st_ and st_.get("rounds_done", 0) > 0
+                          and st_.get("rounds_done", 0) < (st_.get("run_meta") or {}).get(
+                              "rounds_requested", cfg["rounds"]))
     return jsonify({
         "running": running,
         "status": "running" if running else RUN["status"],
@@ -140,6 +149,7 @@ def api_state():
         "round": RUN.get("round", 0),
         "workdir": workdir,
         "profiles": cfgmod.PROFILE_LABELS,
+        "can_resume": can_resume,
         "config": {
             "profile": profile,
             "provider": cfg["provider"],
@@ -150,6 +160,11 @@ def api_state():
             "max_patches_per_round": cfg["max_patches_per_round"],
             "allow_llm_poc": cfg["allow_llm_poc"],
             "architect_enabled": cfg.get("architect_enabled", True),
+            "isolation_mode": (cfg.get("isolation") or {}).get("mode", "host"),
+            "patching_mode": (cfg.get("patching") or {}).get("mode", "auto"),
+            "llm": {k: (cfg.get("llm") or {}).get(k)
+                    for k in ("temperature", "max_tokens", "num_ctx", "timeout_s",
+                              "retries", "strict_json")},
         },
         "state": state,
         "reports_dir": os.path.join(workdir, "reports") if workdir else None,
@@ -171,6 +186,14 @@ def api_config_save():
         if not (1 <= rounds <= 20):
             raise ValueError("rounds must be 1..20")
         models = data.get("models") or cfg["models"]
+        llm_in = data.get("llm") or {}
+        cur_llm = cfg.get("llm") or {}
+        isolation_in = data.get("isolation_mode", (cfg.get("isolation") or {}).get("mode", "host"))
+        if isolation_in not in ("host", "docker", "auto"):
+            raise ValueError("isolation mode must be host|docker|auto")
+        patching_in = data.get("patching_mode", (cfg.get("patching") or {}).get("mode", "auto"))
+        if patching_in not in ("auto", "hunks", "whole_file"):
+            raise ValueError("patching mode must be auto|hunks|whole_file")
         clean = {
             "provider": provider,
             "ollama_url": str(data.get("ollama_url") or cfg["ollama_url"]).strip(),
@@ -183,18 +206,35 @@ def api_config_save():
                                                                  cfg["max_patches_per_round"])))),
             "allow_llm_poc": bool(data.get("allow_llm_poc", cfg["allow_llm_poc"])),
             "architect_enabled": bool(data.get("architect_enabled", True)),
+            "isolation": {"mode": isolation_in},
+            "patching": {"mode": patching_in},
+            "llm": {
+                "temperature": max(0.0, min(2.0, float(llm_in.get(
+                    "temperature", cur_llm.get("temperature", 0.2))))),
+                "max_tokens": max(256, min(32768, int(llm_in.get(
+                    "max_tokens", cur_llm.get("max_tokens", 4096))))),
+                "num_ctx": max(2048, min(131072, int(llm_in.get(
+                    "num_ctx", cur_llm.get("num_ctx", 16384))))),
+                "strict_json": bool(llm_in.get("strict_json",
+                                               cur_llm.get("strict_json", True))),
+            },
         }
     except (TypeError, ValueError) as e:
         return jsonify({"error": "bad settings: %s" % e}), 400
 
-    # persist: update the profile's YAML values (keep comments where possible)
+    # persist: update the profile's YAML values (nested sections are merged
+    # key-by-key so isolation/patching/llm don't lose their other fields)
     try:
         import yaml
         with open(path, encoding="utf-8") as f:
             raw = yaml.safe_load(f) or {}
     except Exception:
         raw = {}
-    raw.update(clean)
+    for k, v in clean.items():
+        if isinstance(v, dict) and isinstance(raw.get(k), dict):
+            raw[k].update(v)
+        else:
+            raw[k] = v
     with open(path, "w", encoding="utf-8") as f:
         yaml.safe_dump(raw, f, allow_unicode=True, sort_keys=False)
     logger.log("system", "config saved: profile=%s provider=%s rounds=%s" % (
@@ -228,16 +268,41 @@ def api_run():
             cfg["allow_llm_poc"] = bool(data["allow_llm_poc"])
         if "architect_enabled" in data:
             cfg["architect_enabled"] = bool(data["architect_enabled"])
+        if data.get("isolation_mode"):
+            if data["isolation_mode"] not in ("host", "docker", "auto"):
+                raise ValueError("isolation mode must be host|docker|auto")
+            cfg.setdefault("isolation", {})["mode"] = data["isolation_mode"]
+        if data.get("patching_mode"):
+            if data["patching_mode"] not in ("auto", "hunks", "whole_file"):
+                raise ValueError("patching mode must be auto|hunks|whole_file")
+            cfg.setdefault("patching", {})["mode"] = data["patching_mode"]
+        llm_in = data.get("llm") or {}
+        if llm_in:
+            cur = cfg.get("llm") or {}
+            cur["temperature"] = max(0.0, min(2.0, float(llm_in.get("temperature", cur.get("temperature", 0.2)))))
+            cur["max_tokens"] = max(256, min(32768, int(llm_in.get("max_tokens", cur.get("max_tokens", 4096)))))
+            cur["num_ctx"] = max(2048, min(131072, int(llm_in.get("num_ctx", cur.get("num_ctx", 16384)))))
+            cur["strict_json"] = bool(llm_in.get("strict_json", cur.get("strict_json", True)))
+            cfg["llm"] = cur
     except (TypeError, ValueError) as e:
         return jsonify({"error": "bad settings: %s" % e}), 400
 
-    workdir = os.path.join(RUNS_DIR, "%s-%s" % (profile, time.strftime("%Y%m%d-%H%M%S")))
-    os.makedirs(workdir, exist_ok=True)
+    resume = bool(data.get("resume", False))
+    if resume:
+        workdir = _latest_workdir()
+        if not workdir or not os.path.isfile(os.path.join(workdir, "state.json")):
+            return jsonify({"error": "нет прогона для продолжения"}), 400
+        st_ = _load_state(workdir) or {}
+        if not (st_.get("rounds_done", 0) > 0):
+            return jsonify({"error": "в прошлом прогоне нет завершённых раундов"}), 400
+    else:
+        workdir = os.path.join(RUNS_DIR, "%s-%s" % (profile, time.strftime("%Y%m%d-%H%M%S")))
+        os.makedirs(workdir, exist_ok=True)
     RUN["workdir"] = workdir
     RUN["profile"] = profile
     control.reset()
-    _run_thread(cfg, workdir)
-    return jsonify({"ok": True, "workdir": workdir})
+    _run_thread(cfg, workdir, resume=resume)
+    return jsonify({"ok": True, "workdir": workdir, "resumed": resume})
 
 
 @app.route("/api/stop", methods=["POST"])
@@ -270,6 +335,24 @@ def api_logs_file():
         with open(path, encoding="utf-8") as f:
             return Response(f.read(), mimetype="text/plain")
     return Response("log file not found", mimetype="text/plain", status=404)
+
+
+@app.route("/api/diagnostics")
+def api_diagnostics():
+    """LLM call summary of the last run (plan item 8)."""
+    workdir = RUN["workdir"] or _latest_workdir()
+    if not workdir:
+        return jsonify({"calls": []})
+    summary_path = os.path.join(workdir, "diagnostics", "llm", "summary.jsonl")
+    calls = []
+    if os.path.isfile(summary_path):
+        with open(summary_path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    calls.append(json.loads(line))
+                except Exception:
+                    continue
+    return jsonify({"workdir": workdir, "calls": calls[-200:]})
 
 
 @app.route("/api/events")
