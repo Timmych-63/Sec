@@ -1,25 +1,34 @@
 # Red/Blue LLM security experiment — configuration (profile: miniapp).
 # Runs the loop against the "Bookmart" bookstore mini-app
 # (target/miniapp) whose business contract lives in target/miniapp/BASE_LOGIC.md.
-provider: mock
+# Local environment baseline (Windows 11, RTX 5060 8 GB, Ollama on :11435):
+#   one model for all three roles, num_ctx = 4096 (measured, 100% GPU).
+# Context budgets in the `context` section were re-derived for the 4096-token
+# window; see config.yaml and docs/RUN_WINDOWS.md for the arithmetic.
+provider: ollama
 profile: miniapp
 
 models:
-  red: qwen2.5-coder:14b
-  blue: qwen2.5-coder:14b
-  architect: hermes3:8b         # Nous Hermes 3 reviews the patches (ollama pull hermes3:8b)
+  red: hf.co/mradermacher/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic-GGUF:Q4_K_M
+  blue: hf.co/mradermacher/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic-GGUF:Q4_K_M
+  architect: hf.co/mradermacher/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic-GGUF:Q4_K_M
+
+# Local Ollama endpoint (Windows: http://127.0.0.1:11435)
+ollama_url: http://127.0.0.1:11435
 
 # LLM engine (temperature, limits, timeouts, strict JSON) — see config.yaml.
 llm:
   temperature: 0.2
-  max_tokens: 4096
-  num_ctx: 16384
+  max_tokens: 1024
+  num_ctx: 4096
+  top_p: 0.9
   timeout_s: 420
   retries: 3
   strict_json: true
 
+# "auto" uses Docker Desktop when its daemon is reachable, else host mode.
 isolation:
-  mode: host
+  mode: auto
   image: redblue-target:latest
   mem_limit: 512m
   cpus: 1.0
@@ -33,9 +42,14 @@ patching:
   syntax_check: true
 
 context:
-  budget_chars: 60000
-  file_max_chars: 14000
+  budget_chars: 7000
+  file_max_chars: 2500
   slice_context_lines: 6
+  known_json_chars: 1200
+  findings_json_chars: 2200
+  architect_base_logic_chars: 3400   # miniapp BASE_LOGIC.md fits whole (3136)
+  architect_findings_chars: 1200
+  architect_diffs_chars: 2600
 
 rounds: 3
 max_findings_per_round: 5

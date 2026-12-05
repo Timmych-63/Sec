@@ -29,8 +29,8 @@ DEFAULTS = {
     "architect_enabled": True,   # third role: reviews blue patches vs base logic
     "llm": {                     # plan item 2: engine control
         "temperature": 0.2,
-        "max_tokens": 4096,      # Ollama num_predict
-        "num_ctx": 16384,        # context window
+        "max_tokens": 1024,      # Ollama num_predict (local 4096-token window)
+        "num_ctx": 4096,         # context window (measured on RTX 5060 8 GB)
         "top_p": 0.9,
         "timeout_s": 420,
         "retries": 3,            # transport retries + JSON-fix retries
@@ -51,9 +51,15 @@ DEFAULTS = {
         "syntax_check": True,    # py_compile / node --check before accepting
     },
     "context": {                 # plan item 3: source-context budgeting
-        "budget_chars": 60000,   # total source budget per LLM call
-        "file_max_chars": 14000, # per-file cap before symbol slicing
+        "budget_chars": 7000,    # total source budget per LLM call (FILES block)
+        "file_max_chars": 2500,  # per-file cap before symbol slicing
         "slice_context_lines": 6,
+        # per-blob caps (4096-token window; measured with the base tokenizer):
+        "known_json_chars": 1200,          # registry blob in the red prompt
+        "findings_json_chars": 2200,      # findings blob in the blue prompt
+        "architect_base_logic_chars": 3400,
+        "architect_findings_chars": 1200,
+        "architect_diffs_chars": 2600,
     },
     "functional_test": "tests/functional.py",
     "functional_args": {"--api": "python_api", "--svc": "node_svc"},

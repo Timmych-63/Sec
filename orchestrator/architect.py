@@ -68,12 +68,19 @@ def review(cfg, client, findings, diffs, target_dir, round_n=None):
         return {"verdict": "approve", "notes": "BASE_LOGIC.md отсутствует - проверка "
                 "базовой логики пропущена (добавьте описание логики приложения).",
                 "violations": [], "rules_checked": []}
+    ctx = cfg.get("context") or {}
+    # Caps scale with the configured window: with num_ctx=4096/max_tokens=1024
+    # the whole prompt must stay within ~2900 tokens (~11000 chars). The old
+    # hardcoded 12000/8000/16000 caps assumed a 16384-token window.
+    cap_base = ctx.get("architect_base_logic_chars") or 12000
+    cap_findings = ctx.get("architect_findings_chars") or 8000
+    cap_diffs = ctx.get("architect_diffs_chars") or 16000
     system = _tpl("architect_system.md")
     user = (
         _tpl("architect_user.md")
-        .replace("{{BASE_LOGIC}}", base_logic[:12000])
-        .replace("{{FINDINGS}}", json.dumps(findings, ensure_ascii=False, indent=1)[:8000])
-        .replace("{{DIFFS}}", _diffs_block(diffs)[:16000])
+        .replace("{{BASE_LOGIC}}", base_logic[:cap_base])
+        .replace("{{FINDINGS}}", json.dumps(findings, ensure_ascii=False, indent=1)[:cap_findings])
+        .replace("{{DIFFS}}", _diffs_block(diffs)[:cap_diffs])
     )
     logger.log("architect", "review: %d diff(s) against base logic (до запуска кода)" % len(diffs))
     data = client.chat_json(cfg["models"]["architect"], system, user,

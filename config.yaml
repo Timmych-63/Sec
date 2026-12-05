@@ -1,34 +1,33 @@
 # Red/Blue LLM security experiment — configuration (profile: lab).
 # provider: "mock" runs scripted agents (no GPU, pipeline test);
 #           "ollama" runs real local models via Ollama HTTP API.
-provider: mock
+# Local environment baseline (Windows 11, RTX 5060 8 GB, Ollama on :11435):
+#   model  = DeepSeek-V4-Pro-Qwen3.5-9B (heretic, Q4_K_M) for ALL roles;
+#   measured constraint: stable at 100% GPU with num_ctx = 4096 tokens.
+#   All context budgets below were re-derived for that 4096-token window:
+#   prompt cap = num_ctx - max_tokens - safety = 4096 - 1024 - 160 = 2912 tok.
+provider: ollama
 profile: lab
 
 # --- Model selection -----------------------------------------------------
-# Models can be set here per role (red / blue / architect), overridden by CLI
-# flags (--model, --model-red, --model-blue, --model-architect) or picked in
-# the web UI (Settings). List installed models:
-#   python3 -m orchestrator.main --list-models
-#
-# Recommended for 8-12 GB GPU:
-#   qwen2.5-coder:14b  (~9 GB Q4) - strongest coder in this class
-#   qwen2.5-coder:7b   (~5 GB)    - for 8 GB cards
-# Hermes (Nous Hermes 3, good JSON discipline):
-#   hermes3:8b         (~5 GB)    - ollama pull hermes3:8b
-# Other candidates: deepseek-coder-v2:16b, codellama:13b, starcoder2:15b,
-# mistral-nemo:12b.
+# Override per run: --model / --model-red / --model-blue / --model-architect,
+# or pick models in the web UI (Settings). List installed models:
+#   python -m orchestrator.main --config config.yaml --list-models
 models:
-  red: qwen2.5-coder:14b
-  blue: qwen2.5-coder:14b
-  architect: qwen2.5-coder:7b   # base-logic reviewer (3rd role, above red/blue)
+  red: hf.co/mradermacher/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic-GGUF:Q4_K_M
+  blue: hf.co/mradermacher/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic-GGUF:Q4_K_M
+  architect: hf.co/mradermacher/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic-GGUF:Q4_K_M
+
+# --- Local Ollama endpoint (Windows: http://127.0.0.1:11435) --------------
+ollama_url: http://127.0.0.1:11435
 
 # --- LLM engine (temperature, limits, timeouts, strict JSON) --------------
 llm:
   temperature: 0.2
-  max_tokens: 4096              # generation cap (Ollama num_predict)
-  num_ctx: 16384                # context window
+  max_tokens: 1024              # num_predict; leaves 3072 tokens for the prompt
+  num_ctx: 4096                 # measured stable window on RTX 5060 8 GB
   top_p: 0.9
-  timeout_s: 420                # per-call HTTP timeout
+  timeout_s: 420                # per-call HTTP timeout (covers cold model load)
   retries: 3                    # corrective retries on invalid JSON
   strict_json: true             # validate the role schema on every reply
 
@@ -36,9 +35,10 @@ llm:
 # docker: every target service runs in its own container (dedicated bridge
 # without masquerade -> no internet egress; ports published to 127.0.0.1
 # only; cap-drop ALL; memory/cpu/pids limits). Image builds itself once from
-# docker/target.Dockerfile. "auto" uses docker when available, else host.
+# docker/target.Dockerfile. "auto" uses Docker Desktop when its daemon is
+# reachable, else falls back to host processes.
 isolation:
-  mode: host
+  mode: auto
   image: redblue-target:latest
   mem_limit: 512m
   cpus: 1.0
@@ -51,12 +51,23 @@ patching:
   mode: auto                    # auto | hunks | whole_file
   max_change_ratio: 0.6         # reject patches deleting >60% of a file
   syntax_check: true            # py_compile / node --check on every patch
+  # NOTE: with max_tokens=1024 blue must emit hunks for files > ~2 KB of
+  # output; whole_file is only viable for small files.
 
-# --- Source context for prompts (instead of 9000-char truncation) ---------
+# --- Source context for prompts (measured against the 4096-token window) --
+# Tokenizer measurement (Qwen family tokenizer, the base of this GGUF):
+#   templates ~4.4-4.7 chars/token, code ~3.6-4.0, markdown ~2.7,
+#   JSON blobs ~3.1-3.8. Per-blob caps keep every worst-case prompt within
+#   the 2912-token prompt cap (verified arithmetic, see docs/RUN_WINDOWS.md).
 context:
-  budget_chars: 60000           # total source budget per LLM call
-  file_max_chars: 14000         # per-file cap before symbol slicing
+  budget_chars: 7000            # total source budget per LLM call (FILES block)
+  file_max_chars: 2500          # per-file cap before symbol slicing
   slice_context_lines: 6
+  known_json_chars: 1200        # registry blob cap in the red prompt
+  findings_json_chars: 2200     # findings blob cap in the blue prompt
+  architect_base_logic_chars: 3400   # miniapp BASE_LOGIC.md fits whole (3136)
+  architect_findings_chars: 1200
+  architect_diffs_chars: 2600
 
 rounds: 3
 max_findings_per_round: 5
@@ -89,7 +100,10 @@ base_logic_args:
   --api: python_api
   --svc: node_svc
 
-# Target services are started INSIDE the workdir copy (cmd paths are relative to it).
+# Target services are started INSIDE the workdir copy (cmd paths are relative
+# to it). On Windows host mode `python3` is resolved to the running
+# interpreter automatically (see runner.py); inside Docker the Linux image
+# provides python3 natively.
 services:
   - name: python-api
     cmd: [python3, python/app.py]

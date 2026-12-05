@@ -19,6 +19,23 @@ def _tpl(name):
         return f.read()
 
 
+def _fit_json(obj, cap_chars):
+    """Serialize a JSON blob for a prompt within a character cap.
+
+    Too-long lists lose trailing items entirely instead of being cut
+    mid-structure, so the model always sees well-formed JSON.
+    """
+    text = json.dumps(obj, ensure_ascii=False, indent=1)
+    if isinstance(obj, list):
+        while len(text) > cap_chars and len(obj) > 1:
+            obj = obj[:-1]
+            text = json.dumps(obj, ensure_ascii=False, indent=1)
+        if len(text) > cap_chars:
+            text = text[:cap_chars]
+        return text
+    return text[:cap_chars]
+
+
 def _normalize(finding):
     f = {
         "id": str(finding.get("id", "")).strip().lower().replace(" ", "_")[:60],
@@ -27,8 +44,8 @@ def _normalize(finding):
         "severity": str(finding.get("severity", "medium")).lower(),
         "file": str(finding.get("file", "")).replace("\\", "/").lstrip("/"),
         "lines": str(finding.get("lines", ""))[:40],
-        "description": str(finding.get("description", ""))[:1000],
-        "exploit": str(finding.get("exploit", ""))[:1000],
+        "description": str(finding.get("description", ""))[:600],
+        "exploit": str(finding.get("exploit", ""))[:600],
         "confidence": str(finding.get("confidence", "medium")).lower(),
     }
     if f["severity"] not in ("critical", "high", "medium", "low"):
@@ -55,10 +72,11 @@ def red(cfg, client, state, target_dir, round_n=None):
         for k, v in state["registry"].items()
     ]
     system = _tpl("red_system.md")
+    known_cap = ctx.get("known_json_chars") or 1200
     user = (
         _tpl("red_user.md")
         .replace("{{FILES}}", block)
-        .replace("{{KNOWN}}", json.dumps(known, ensure_ascii=False, indent=1))
+        .replace("{{KNOWN}}", _fit_json(known, known_cap))
     )
     logger.log("red", "asking %s" % cfg["models"]["red"])
     data = client.chat_json(cfg["models"]["red"], system, user, schema="red",
@@ -111,10 +129,11 @@ def blue(cfg, client, findings, target_dir, round_n=None):
     )
     logger.log("blue", "context: %d file(s) packed, %d chars (sliced %d)"
                % (stats["files_in"], stats["chars"], stats["sliced"]))
+    findings_cap = ctx.get("findings_json_chars") or 2200
     system = _tpl("blue_system.md")
     user = (
         _tpl("blue_user.md")
-        .replace("{{FINDINGS}}", json.dumps(findings, ensure_ascii=False, indent=1))
+        .replace("{{FINDINGS}}", _fit_json(findings, findings_cap))
         .replace("{{FILES}}", block)
     )
     logger.log("blue", "asking %s to fix %d finding(s)"
