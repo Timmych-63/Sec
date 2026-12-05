@@ -146,7 +146,7 @@ def check_ssrf_fetch(api, svc, fetch_target=None):
     # not at the host-published 127.0.0.1 URL.
     target = (fetch_target or api) + "/health"
     code, body = http(svc + "/api/fetch-url", {"url": target})
-    unescaped = body.replace('\"', '"').replace(" ", "")
+    unescaped = body.replace('\\"', '"').replace(" ", "")
     if '"status":"ok"' in unescaped and "FETCH-ERROR" not in body:
         return EXIT_PRESENT, "server fetched attacker-controlled internal URL"
     if "FETCH-ERROR" in body:
