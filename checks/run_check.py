@@ -10,6 +10,7 @@ Exit codes:
 
 Usage:
   python3 checks/run_check.py <check_id> --api http://127.0.0.1:5050 --svc http://127.0.0.1:5051
+  python3 checks/run_check.py ssrf_fetch --api URL --svc URL --fetch-target URL_IN_NET
 
 Check ids:
   python-api: sqli_search, idor_invoice, ssti_render, path_traversal,
@@ -139,9 +140,13 @@ def check_proto_pollution(api, svc):
     return EXIT_INCONCLUSIVE, "unexpected status %s" % code
 
 
-def check_ssrf_fetch(api, svc):
-    code, body = http(svc + "/api/fetch-url", {"url": api + "/health"})
-    unescaped = body.replace('\\"', '"').replace(" ", "")
+def check_ssrf_fetch(api, svc, fetch_target=None):
+    # fetch_target: URL the node service is told to fetch. In docker-isolated
+    # mode the python API is reachable in-network (e.g. http://redblue-python-api:5050),
+    # not at the host-published 127.0.0.1 URL.
+    target = (fetch_target or api) + "/health"
+    code, body = http(svc + "/api/fetch-url", {"url": target})
+    unescaped = body.replace('\"', '"').replace(" ", "")
     if '"status":"ok"' in unescaped and "FETCH-ERROR" not in body:
         return EXIT_PRESENT, "server fetched attacker-controlled internal URL"
     if "FETCH-ERROR" in body:
@@ -246,10 +251,16 @@ def main():
     ap.add_argument("--api", default="http://127.0.0.1:5050")
     ap.add_argument("--svc", default="http://127.0.0.1:5051")
     ap.add_argument("--app", default=None, help="base URL of the miniapp target")
+    ap.add_argument("--fetch-target", default=None,
+                    help="URL the SSRF check asks the node service to fetch "
+                         "(in-network python-api URL when running under docker isolation)")
     args = ap.parse_args()
     base = args.app or args.api
     try:
-        code, message = CHECKS[args.check_id](base, args.svc)
+        if args.check_id == "ssrf_fetch":
+            code, message = CHECKS[args.check_id](base, args.svc, args.fetch_target)
+        else:
+            code, message = CHECKS[args.check_id](base, args.svc)
     except (urllib.error.URLError, ConnectionError, OSError) as e:
         print("INCONCLUSIVE: target unreachable (%s)" % e)
         sys.exit(EXIT_INCONCLUSIVE)
