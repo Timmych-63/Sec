@@ -34,6 +34,11 @@ pip install -r requirements.txt        # flask + pyyaml
 python3 -m orchestrator.web            # веб-интерфейс: http://127.0.0.1:8765
 ```
 
+> **Windows 11 / PowerShell:** готовые профили под локальную среду (одна
+> модель на все роли, Ollama на `:11435`, окно 4096 токенов) уже включены;
+> обновление, проверки Docker-изоляции и JSON-контрактов, запуск — по шагам в
+> **[docs/RUN_WINDOWS.md](docs/RUN_WINDOWS.md)**.
+
 ## Как пользоваться (веб-интерфейс)
 
 1. **Настройки.** Профиль мишени: «Лаборатория» (Flask API + Node-сервис,
