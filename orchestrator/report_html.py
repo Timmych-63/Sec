@@ -95,6 +95,11 @@ def dashboard(workdir, cfg, state):
     tot_c = sum(r.get("confirmed", 0) for r in state["rounds"])
     precision = (tot_c / tot_f) if tot_f else 0.0
     n_reg = len(state.get("regressions") or [])
+    from . import verifier
+    profile_checks = verifier.PROFILE_CHECKS.get(
+        (cfg.get("profile") or "lab") if cfg else "lab", verifier.ALL_CHECKS)
+    cov, cov_known = st.coverage(reg, profile_checks, state.get("checks_seen"))
+    stop = (state.get("run_meta") or {}).get("stop_reason") or ""
 
     parts = [
         "<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\">",
@@ -119,8 +124,13 @@ def dashboard(workdir, cfg, state):
                                            if (r.get("architect") or {}).get("verdict") == "reject")),
               "", "одобрено / отвергнуто"),
         _stat("Регрессии", str(n_reg), "warn" if n_reg else "good", "reopen закрытых"),
+        _stat("Покрытие", "%.0f%%" % (cov * 100), "good" if cov >= 0.8 else "warn",
+              "%d из %d чеков профиля" % (cov_known, len(profile_checks))),
         "</div>",
     ]
+    if stop:
+        parts.append('<div class="card"><h2>Причина завершения</h2>'
+                     '<div class="empty">%s</div></div>' % E(stop))
 
     if reg:
         rows = "".join(
@@ -142,13 +152,14 @@ def dashboard(workdir, cfg, state):
     if state["rounds"]:
         rows = "".join(
             "<tr><td><b>%d</b></td><td>%d</td><td>%d</td><td>%.0f%%</td><td>%d</td><td>%d</td>"
-            "<td><b>%d</b></td><td>%s</td><td>%s</td><td>%.1f c</td></tr>"
+            "<td><b>%d</b></td><td>%.0f%%</td><td>%s</td><td>%s</td><td>%.1f c</td></tr>"
             % (r.get("n", 0), r.get("metrics", {}).get("findings_total", 0),
                r.get("metrics", {}).get("confirmed", 0),
                (r.get("metrics", {}).get("precision") or 0) * 100,
                r.get("metrics", {}).get("fixed_this_round", 0),
                r.get("metrics", {}).get("open_total", 0),
                r.get("metrics", {}).get("score", 0),
+               r.get("metrics", {}).get("coverage_pct", 0),
                ((r.get("architect") or {}).get("verdict") or "-"),
                E(str(r.get("tests_after", ""))),
                r.get("elapsed_s", 0))
@@ -156,7 +167,7 @@ def dashboard(workdir, cfg, state):
         parts.append('<div class="card"><h2>Метрики по раундам</h2>'
                      "<table><thead><tr><th>Раунд</th><th>Находок</th><th>Подтв.</th>"
                      "<th>Precision</th><th>Закрыто</th><th>Открыто</th><th>Score</th>"
-                     "<th>Архитектор</th><th>Тесты</th><th>Время</th></tr></thead>"
+                     "<th>Покрытие</th><th>Архитектор</th><th>Тесты</th><th>Время</th></tr></thead>"
                      "<tbody>%s</tbody></table></div>" % rows)
     else:
         parts.append('<div class="card"><h2>Метрики по раундам</h2>'
