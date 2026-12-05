@@ -2,6 +2,9 @@
 
 Service stdout/stderr is streamed line-by-line to the "target" log source,
 so service output is visible live in the web UI (and in logs/target.log).
+
+Backend selection lives in isolation.make_services (plan item 1): host
+subprocesses (this module) or isolated Docker containers.
 """
 import os
 import signal
@@ -11,6 +14,12 @@ import time
 import urllib.request
 
 from .logs import logger
+
+
+def make_services(cfg, target_dir, log_path):
+    """isolation-aware factory: host | docker | auto (see isolation.py)."""
+    from .isolation import make_services as _factory
+    return _factory(cfg, target_dir, log_path)
 
 
 class Services:
