@@ -99,6 +99,7 @@ def red(cfg, state, target_dir):
 
 
 def blue(cfg, findings, target_dir):
+    """Scripted blue: returns TARGETED hunk patches (plan item 5)."""
     patches = []
     for f in findings:
         fid = f.get("id")
@@ -108,23 +109,27 @@ def blue(cfg, findings, target_dir):
                 content = fh.read()
             old, new = (SQLI_OLD, SQLI_NEW) if fid == "sqli_search" else (IDOR_OLD, IDOR_NEW)
             if old in content and new not in content:
-                patches.append({"file": "python/app.py", "content": content.replace(old, new)})
+                patches.append({"file": "python/app.py",
+                                "hunks": [{"search": old, "replace": new}]})
         elif fid == "idor_order":
             path = os.path.join(target_dir, "app.py")
             with open(path, encoding="utf-8") as fh:
                 content = fh.read()
             if MINIAPP_IDOR_OLD in content and MINIAPP_IDOR_NEW not in content:
                 patches.append({"file": "app.py",
-                                "content": content.replace(MINIAPP_IDOR_OLD, MINIAPP_IDOR_NEW)})
+                                "hunks": [{"search": MINIAPP_IDOR_OLD,
+                                           "replace": MINIAPP_IDOR_NEW}]})
         elif fid == "xss_reviews":
             path = os.path.join(target_dir, "app.py")
             with open(path, encoding="utf-8") as fh:
                 content = fh.read()
             if MINIAPP_XSS_OLD in content and MINIAPP_XSS_NEW not in content:
-                if "import html" not in content:
-                    content = content.replace("import sqlite3", "import html\nimport sqlite3", 1)
-                patches.append({"file": "app.py",
-                                "content": content.replace(MINIAPP_XSS_OLD, MINIAPP_XSS_NEW)})
+                hunks = []
+                if "import html" not in content and "import sqlite3" in content:
+                    hunks.append({"search": "import sqlite3",
+                                  "replace": "import html\nimport sqlite3"})
+                hunks.append({"search": MINIAPP_XSS_OLD, "replace": MINIAPP_XSS_NEW})
+                patches.append({"file": "app.py", "hunks": hunks})
     return patches
 
 
