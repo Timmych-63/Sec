@@ -8,9 +8,10 @@ var logFilter = "";
 var currentProfile = "lab";
 var live = { round: 0, phase: null, findings: {}, patches: [], architect: null,
              tests: null, score: null, rolledBack: false, running: false };
-var phaseOrder = ["baseline", "red", "verify", "blue", "tests", "architect", "reverify", "report"];
+var phaseOrder = ["baseline", "red", "verify", "blue", "architect", "tests", "base_logic", "reverify", "report"];
 var phaseTitles = { baseline: "бейзлайн тестов", red: "атака", verify: "проверка",
-                    blue: "исправление", tests: "тесты", architect: "архитектор",
+                    blue: "исправление", architect: "архитектор (до запуска кода)",
+                    tests: "функциональные тесты", base_logic: "независимые базовые тесты",
                     reverify: "перепроверка", report: "отчёт" };
 
 var $ = function (id) { return document.getElementById(id); };
@@ -63,7 +64,7 @@ document.querySelectorAll(".navlink").forEach(function (btn) {
 
 var SEV_RU = { critical: "критическая", high: "высокая", medium: "средняя", low: "низкая" };
 var ST_RU = { open: "ОТКРЫТА", fixed: "закрыта", confirmed: "подтверждена",
-              already_fixed: "уже закрыта", unverified: "не проверена", duplicate: "дубль" };
+              already_fixed: "опровергнута", unverified: "не подтверждена", duplicate: "дубль" };
 
 function sevBadge(sev) {
   return '<span class="badge sev-' + esc(sev || "medium") + '">' + esc(SEV_RU[sev] || sev) + "</span>";
@@ -131,13 +132,22 @@ function loadOverview() {
         if (a.verdict === "approve") archOk++; else if (a.verdict === "reject") archRej++;
       });
       var nReg = (st.regressions || []).length;
+      var m0 = (st.rounds || []).slice(-1)[0];
+      var cov = m0 && m0.metrics ? (m0.metrics.coverage_pct || 0) : 0;
+      var covHint = m0 && m0.metrics ? (m0.metrics.checks_known + " из " + m0.metrics.checks_total + " чеков") : "—";
+      var stop = (st.run_meta || {}).stop_reason;
       el.innerHTML =
         stat("Security score", score, score === 0 ? "good" : "bad", "из макс. " + maxScore + " (меньше — лучше)") +
         stat("Открыто", open, open ? "bad" : "good", "подтверждённых уязвимостей") +
         stat("Закрыто", fixed, "good", "за все раунды") +
         stat("Precision red", prec + "%", "", totC + " из " + totF + " гипотез") +
+        stat("Покрытие", cov + "%", cov >= 80 ? "good" : "warn", covHint) +
         stat("Архитектор", archOk + "/" + archRej, archRej ? "warn" : "good", "одобрено / отвергнуто") +
         stat("Регрессии", nReg, nReg ? "warn" : "good", "reopen закрытых");
+      if (stop) {
+        el.innerHTML += '<div class="empty" style="grid-column:1/-1">Причина завершения: <code>' +
+          esc(stop) + "</code></div>";
+      }
 
       var rows = Object.keys(reg).sort().map(function (cid) {
         var v = reg[cid];
@@ -189,8 +199,9 @@ function resetLive() {
   renderPipeline();
   renderFindings();
   $("livePatches").innerHTML = '<div class="empty">Патчей ещё не было.</div>';
-  $("liveArchitect").innerHTML = '<div class="empty">Вердикт появится после патчей blue.</div>';
+  $("liveArchitect").innerHTML = '<div class="empty">Вердикт появится после патчей blue (до запуска кода).</div>';
   $("liveTests").textContent = "—";
+  $("liveBaseLogic").textContent = "—";
   $("liveScore").textContent = "score —";
   $("stopBtn").classList.remove("hidden");
 }
@@ -367,6 +378,13 @@ function fillForm(cfg) {
   $("maxPatch").value = cfg.max_patches_per_round || 4;
   $("archEnabled").checked = cfg.architect_enabled !== false;
   $("allowPoc").checked = !!cfg.allow_llm_poc;
+  $("isolationMode").value = cfg.isolation_mode || "host";
+  $("patchingMode").value = cfg.patching_mode || "auto";
+  var llm = cfg.llm || {};
+  $("llmTemp").value = llm.temperature != null ? llm.temperature : 0.2;
+  $("llmMaxTok").value = llm.max_tokens || 4096;
+  $("llmCtx").value = llm.num_ctx || 16384;
+  $("llmStrict").checked = llm.strict_json !== false;
 }
 
 function formValues() {
@@ -383,6 +401,12 @@ function formValues() {
     max_patches_per_round: parseInt($("maxPatch").value, 10) || 4,
     architect_enabled: $("archEnabled").checked,
     allow_llm_poc: $("allowPoc").checked,
+    isolation_mode: $("isolationMode").value,
+    patching_mode: $("patchingMode").value,
+    llm: { temperature: parseFloat($("llmTemp").value) || 0.2,
+           max_tokens: parseInt($("llmMaxTok").value, 10) || 4096,
+           num_ctx: parseInt($("llmCtx").value, 10) || 16384,
+           strict_json: $("llmStrict").checked },
   };
 }
 
@@ -393,6 +417,7 @@ function loadSettings() {
       $("workdirHint").textContent = d.workdir
         ? ("Последний workdir: " + d.workdir + ". Новый прогон создаёт отдельный каталог runs/.")
         : "Прогонов ещё не было — новый прогон создаст каталог runs/.";
+      $("resumeBtn").hidden = !d.can_resume;
       setStatusChip(d.status, d.phase, d.round);
       live.running = d.running;
       $("stopBtn").classList.toggle("hidden", !d.running);
@@ -421,8 +446,17 @@ $("saveBtn").addEventListener("click", function () {
 });
 
 $("runBtn").addEventListener("click", function () {
+  runRequest(false);
+});
+
+$("resumeBtn").addEventListener("click", function () {
+  runRequest(true);
+});
+
+function runRequest(resume) {
   var body = formValues();
   body.save = true;
+  body.resume = !!resume;
   fetch("/api/run", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -430,7 +464,7 @@ $("runBtn").addEventListener("click", function () {
   }).then(function (r) { return r.json().then(function (d) { return { code: r.status, d: d }; }); })
     .then(function (res) {
       if (res.code === 200) {
-        toast("Прогон запущен");
+        toast(res.d.resumed ? "Прогон продолжен из сохранённого состояния" : "Прогон запущен");
         resetLive();
         document.querySelector('.navlink[data-view="live"]').click();
       } else {
@@ -438,7 +472,7 @@ $("runBtn").addEventListener("click", function () {
       }
     })
     .catch(function () { toast("сеть недоступна"); });
-});
+}
 
 $("checkOllamaBtn").addEventListener("click", function () {
   var url = $("ollamaUrl").value.trim();
@@ -508,7 +542,8 @@ function onEvent(evt) {
         if (evt.round && evt.round !== live.round) { /* new round already set */ }
         if (evt.phase === "red") { live.findings = {}; live.patches = []; live.architect = null;
           live.rolledBack = false; renderFindings(); renderPatches();
-          $("liveArchitect").innerHTML = '<div class="empty">Вердикт появится после патчей blue.</div>'; }
+          $("liveArchitect").innerHTML = '<div class="empty">Вердикт появится после патчей blue (до запуска кода).</div>';
+          $("liveTests").textContent = "—"; $("liveBaseLogic").textContent = "—"; }
       }
       renderPipeline();
       setStatusChip("running", evt.phase, evt.round);
@@ -532,8 +567,16 @@ function onEvent(evt) {
       renderPatches();
       break;
     case "tests":
-      live.tests = evt;
-      $("liveTests").textContent = (evt.ok ? "PASS" : "FAIL") + "\n" + (evt.output || "");
+      if (evt.kind === "base_logic") {
+        $("liveBaseLogic").textContent = (evt.skipped ? "ПРОПУЩЕНО (" + evt.skipped + ")"
+          : (evt.ok ? "PASS" : "FAIL")) + "\n" + (evt.output || "");
+      } else {
+        live.tests = evt;
+        $("liveTests").textContent = (evt.ok ? "PASS" : "FAIL") + "\n" + (evt.output || "");
+      }
+      break;
+    case "patch_rejected":
+      toast("Патч отклонён guard rails: " + evt.file + " — " + evt.reason);
       break;
     case "architect":
       live.architect = { verdict: evt.verdict, violations: evt.violations,
@@ -543,7 +586,9 @@ function onEvent(evt) {
       break;
     case "rollback":
       live.rolledBack = true;
-      toast(evt.reason === "architect" ? "Откат: нарушена базовая логика" : "Откат: тесты упали");
+      toast({ architect: "Откат: нарушена базовая логика (код не запускался)",
+              tests: "Откат: функциональные тесты упали",
+              base_logic: "Откат: независимые базовые тесты упали" }[evt.reason] || "Откат");
       renderPatches();
       break;
     case "regression":
@@ -551,7 +596,8 @@ function onEvent(evt) {
       break;
     case "score":
       live.score = evt.score;
-      $("liveScore").textContent = "score " + evt.score + " · открыто " + evt.open;
+      $("liveScore").textContent = "score " + evt.score + " · открыто " + evt.open +
+        " · покрытие " + (evt.coverage != null ? evt.coverage + "%" : "—");
       break;
     case "round_done":
       toast("Раунд " + evt.round + " завершён (" + evt.elapsed_s + " c)");
@@ -564,8 +610,10 @@ function onEvent(evt) {
         $("stopBtn").classList.add("hidden");
         live.phase = null;
         renderPipeline();
-        toast({ finished: "Прогон завершён", stopped: "Прогон остановлен",
-                error: "Прогон упал с ошибкой" }[evt.status] || evt.status);
+        var msg = { finished: "Прогон завершён", stopped: "Прогон остановлен",
+                    error: "Прогон упал с ошибкой" }[evt.status] || evt.status;
+        if (evt.stop_reason) msg += " (" + evt.stop_reason + ")";
+        toast(msg);
         loadOverview();
       }
       break;
