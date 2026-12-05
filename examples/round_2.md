@@ -1,18 +1,20 @@
 # Раунд 2 — отчёт
 
-Модели: red=`qwen2.5-coder:14b`, blue=`qwen2.5-coder:14b`, провайдер: `mock`
+Модели: red=`qwen2.5-coder:14b`, blue=`qwen2.5-coder:14b`, провайдер: `mock`, изоляция: `host`
 
-## Атака (red)
-Находок: **1** (подтверждено: 1, отклонено: 0, не проверено: 0)
+## Атака (red) — вердикты находок
+Находок: **1** (подтверждено: 1, опровергнуто: 0, не проверено: 0, дублей: 0)
 
 - **idor_invoice** [high, CWE-639, python/app.py] — IDOR: /api/invoices/<id> lacks ownership check
-  - статус проверки: `confirmed`: idor_invoice [VULN PRESENT] idor_invoice: bob read alice's invoice (no ownership check)
+  - вердикт: ПОДТВЕРЖДЕНА (PoC) — : idor_invoice [VULN PRESENT] idor_invoice: bob read alice's invoice (no ownership check)
+  - доказательство: `runs/example-demo/evidence/round_2/idor_invoice.json`
 
-## Защита (blue)
+## Защита (blue) — точечные патчи
 Применены патчи к файлам: `python/app.py`
 Функциональные тесты после патча: **PASS**
+Независимые базовые тесты (BASE_LOGIC.md): **PASS**
 
-## Архитектор (соответствие базовой логике)
+## Архитектор (вердикт ДО запуска изменённого кода)
 Вердикт: **approve**
 Проверенные правила: `BR-1`
 Заметки: Скриптовая проверка (mock): правки сохраняют контракт базовой логики — эндпоинты, формы ответов и ownership-семантику на месте.
@@ -25,6 +27,7 @@
 - Precision red: 100%
 - Закрыто в этом раунде: 1
 - Открыто (кумулятивно): 0
-- Security score (вес открытых уязвимостей): **0** (меньше — лучше)
+- Security score: **0** из макс. 14 (вес открытых, меньше — лучше)
+- Покрытие чеками: 17% (2 из 12)
 - Регрессии ранее закрытых: нет
-- Время раунда: 2.1 c
+- Время раунда: 2.2 c
