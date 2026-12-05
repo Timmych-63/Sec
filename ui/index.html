@@ -66,9 +66,10 @@
       <div class="pipeline" id="pipeline">
         <div class="stage" data-stage="red">RED<small>поиск уязвимостей</small></div>
         <div class="stage" data-stage="verify">ПРОВЕРКА<small>объективные PoC</small></div>
-        <div class="stage" data-stage="blue">BLUE<small>исправление</small></div>
-        <div class="stage" data-stage="tests">ТЕСТЫ<small>14/11 функций</small></div>
-        <div class="stage" data-stage="architect">АРХИТЕКТОР<small>базовая логика</small></div>
+        <div class="stage" data-stage="blue">BLUE<small>точечные патчи</small></div>
+        <div class="stage" data-stage="architect">АРХИТЕКТОР<small>вердикт до запуска</small></div>
+        <div class="stage" data-stage="tests">ТЕСТЫ<small>функциональные</small></div>
+        <div class="stage" data-stage="base_logic">БАЗ-ЛОГИКА<small>независимые BR-тесты</small></div>
         <div class="stage" data-stage="reverify">ПЕРЕПРОВЕРКА<small>регрессии</small></div>
       </div>
 
@@ -100,6 +101,10 @@
           <div class="card">
             <h2>Функциональные тесты</h2>
             <pre class="out" id="liveTests">—</pre>
+          </div>
+          <div class="card">
+            <h2>Независимые базовые тесты (BASE_LOGIC.md)</h2>
+            <pre class="out" id="liveBaseLogic">—</pre>
           </div>
           <div class="card">
             <h2>Хвост лога</h2>
@@ -212,7 +217,7 @@
 
           <label>Архитектор включён</label>
           <div class="radio-row">
-            <label><input type="checkbox" id="archEnabled" checked> проверять патчи blue по BASE_LOGIC.md</label>
+            <label><input type="checkbox" id="archEnabled" checked> проверять патчи blue по BASE_LOGIC.md (до запуска кода)</label>
           </div>
 
           <label>Автовыполнение PoC от LLM</label>
@@ -221,10 +226,39 @@
           </div>
           <div></div>
           <div class="hint">PoC-код, сгенерированный моделью, по умолчанию не исполняется — проверки только написанные человеком, из checks/.</div>
+
+          <label>Изоляция мишени</label>
+          <select id="isolationMode">
+            <option value="host">host — процессы на хосте (по умолчанию)</option>
+            <option value="docker">docker — контейнеры без внешней сети</option>
+            <option value="auto">auto — docker, если доступен</option>
+          </select>
+
+          <label>Режим патчей blue</label>
+          <select id="patchingMode">
+            <option value="auto">auto — точечные hunks (фолбэк: файл целиком)</option>
+            <option value="hunks">hunks — только точечные патчи</option>
+            <option value="whole_file">whole_file — файл целиком</option>
+          </select>
+
+          <label>Temperature LLM</label>
+          <input type="number" id="llmTemp" min="0" max="2" step="0.1" value="0.2">
+
+          <label>Лимит генерации (токены)</label>
+          <input type="number" id="llmMaxTok" min="256" max="32768" step="256" value="4096">
+
+          <label>Контекст (num_ctx)</label>
+          <input type="number" id="llmCtx" min="2048" max="131072" step="2048" value="16384">
+
+          <label>Строгая валидация JSON</label>
+          <div class="radio-row">
+            <label><input type="checkbox" id="llmStrict" checked> повторять запрос при невалидном ответе</label>
+          </div>
         </div>
         <div class="actions">
           <button class="btn" id="saveBtn" type="button">Сохранить конфиг</button>
           <button class="btn primary" id="runBtn" type="button">Запустить прогон</button>
+          <button class="btn" id="resumeBtn" type="button" hidden>Продолжить последний прогон</button>
         </div>
         <p class="hint" id="workdirHint" style="margin-bottom:0"></p>
       </div>
