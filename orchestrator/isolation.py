@@ -12,6 +12,13 @@ Two backends with the same interface as runner.Services:
         patches files on the host; containers see the patched code).
     mode "auto" uses docker when the CLI+daemon are available, else host.
 
+Windows / Docker Desktop compatibility:
+  * the CLI is discovered not only via PATH but also in the default Docker
+    Desktop install locations (resources/bin/docker.exe);
+  * bind-mount host paths are normalized to forward slashes
+    (C:/Users/...:/app), which the Docker Desktop CLI parses reliably both
+    from PowerShell and from Python subprocess list arguments.
+
 Residual risk (documented in README): a container can still reach host ports
 that accept connections from the docker bridge; full sandboxing needs
 rootless docker / gVisor / firejail.
@@ -25,15 +32,45 @@ import urllib.request
 
 from .logs import logger
 
+# Candidate docker CLI locations beyond PATH (Docker Desktop on Windows).
+_DOCKER_CANDIDATES = [
+    os.path.join(os.environ.get("ProgramFiles", "C:\\Program Files"),
+                 "Docker", "Docker", "resources", "bin", "docker.exe"),
+    os.path.join(os.environ.get("LOCALAPPDATA", ""), "Docker", "resources", "bin", "docker.exe"),
+]
+
+_DOCKER_BIN = None
+
+
+def docker_bin():
+    """Path of the docker CLI, discovered once (PATH + Docker Desktop dirs)."""
+    global _DOCKER_BIN
+    if _DOCKER_BIN is not None:
+        return _DOCKER_BIN
+    found = shutil.which("docker")
+    if not found:
+        for cand in _DOCKER_CANDIDATES:
+            if cand and os.path.isfile(cand):
+                found = cand
+                break
+    _DOCKER_BIN = found or "docker"
+    return _DOCKER_BIN
+
 
 def docker_available():
-    if not shutil.which("docker"):
+    db = docker_bin()
+    if not os.path.isfile(db):
         return False
     try:
-        return subprocess.run(["docker", "info", "--format", "{{.ServerVersion}}"],
+        return subprocess.run([db, "info", "--format", "{{.ServerVersion}}"],
                               capture_output=True, timeout=10).returncode == 0
     except Exception:
         return False
+
+
+def _host_bind_path(path):
+    """Host path in the form Docker CLI accepts as a bind mount source."""
+    return os.path.abspath(path).replace("\\", "/")
 
 
 def _run(args, timeout=60):
@@ -89,10 +126,10 @@ class DockerServices:
 
     # ----------------------------------------------------------- preparation
     def _ensure_network(self):
-        cp = _run(["docker", "network", "inspect", self.net], timeout=15)
+        cp = _run([docker_bin(), "network", "inspect", self.net], timeout=15)
         if cp.returncode == 0:
             return
-        opts = ["docker", "network", "create", "--driver", "bridge"]
+        opts = [docker_bin(), "network", "create", "--driver", "bridge"]
         if self.iso.get("no_external_network", True):
             opts += ["-o", "com.docker.network.bridge.enable_ip_masquerade=false"]
         opts += [self.net]
@@ -104,13 +141,13 @@ class DockerServices:
             self.net, self.iso.get("no_external_network", True)))
 
     def ensure_image(self):
-        cp = _run(["docker", "image", "inspect", self.image], timeout=15)
+        cp = _run([docker_bin(), "image", "inspect", self.image], timeout=15)
         if cp.returncode == 0:
             return
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         df = os.path.join(root, "docker", "target.Dockerfile")
         logger.log("system", "building target image %s (once)…" % self.image)
-        cp = subprocess.run(["docker", "build", "-f", df, "-t", self.image, root],
+        cp = subprocess.run([docker_bin(), "build", "-f", df, "-t", self.image, root],
                             capture_output=True, text=True, timeout=900)
         if cp.returncode != 0:
             raise RuntimeError("docker build failed: %s"
@@ -119,7 +156,7 @@ class DockerServices:
     # ------------------------------------------------------------- lifecycle
     def _stream(self, name, proc):
         for raw in iter(proc.stdout.readline, ""):
-            line = raw.rstrip("\n")
+            line = raw.rstrip("\r\n")
             if not line:
                 continue
             try:
@@ -133,7 +170,7 @@ class DockerServices:
     def _start_one(self, svc):
         name = "%s-%s" % (self.prefix, svc["name"])
         args = [
-            "docker", "run", "-d", "--rm",
+            docker_bin(), "run", "-d", "--rm",
             "--name", name,
             "--network", self.net,
             "--publish", "127.0.0.1:%d:%d" % (svc["port"], svc["port"]),
@@ -142,7 +179,7 @@ class DockerServices:
             "--pids-limit", str(self.iso.get("pids_limit", 256)),
             "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges",
-            "-v", "%s:/app" % os.path.abspath(self.target_dir),
+            "-v", "%s:/app" % _host_bind_path(self.target_dir),
             "-w", "/app",
             self.image,
         ] + list(svc["cmd"])
@@ -152,7 +189,7 @@ class DockerServices:
                                % (svc["name"], (cp.stderr or cp.stdout).strip()[-300:]))
         cid = cp.stdout.strip()
         self.containers[svc["name"]] = (name, cid)
-        lp = subprocess.Popen(["docker", "logs", "-f", name],
+        lp = subprocess.Popen([docker_bin(), "logs", "-f", name],
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, bufsize=1)
         threading.Thread(target=self._stream, args=(svc["name"], lp), daemon=True).start()
@@ -170,7 +207,7 @@ class DockerServices:
 
     def _stop_one(self, name):
         try:
-            _run(["docker", "rm", "-f", name], timeout=30)
+            _run([docker_bin(), "rm", "-f", name], timeout=30)
         except Exception:
             pass
 
