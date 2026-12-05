@@ -216,7 +216,7 @@ def t_state():
     cov, known = st.coverage(reg, {"a", "b", "c", "d", "e"})
     assert abs(cov - 0.8) < 1e-9 and known == 4
     # a refuted hypothesis (already_fixed, never in registry) counts as covered
-    cov2, known2 = st.coverage({}, {"a", "b", "c"}, checks_seen=["a"])
+    cov2, known2 = st.coverage({}, {"a", "b", "c"}, checks_seen={"a"})
     assert abs(cov2 - 1 / 3) < 1e-9 and known2 == 1
     s = st.new_state()
     st.set_run_meta(s, stop_reason="completed", profile="lab")
@@ -256,7 +256,7 @@ def t_report():
     assert any("НЕ доказывает безопасность" in ln for ln in lines)
     # no open findings + every check refuted (seen) -> "no confirmed vulns"
     lines = []
-    _conclusion({}, {"c1", "c2"}, lines, checks_seen=["c1", "c2"])
+    _conclusion({}, {"c1", "c2"}, lines, checks_seen={"c1", "c2"})
     assert any("не воспроизводятся" in ln for ln in lines)
     # open findings -> counted
     lines = []
@@ -293,6 +293,8 @@ def t_e2e_lab():
         from orchestrator import config as cfgmod
         cfg = cfgmod.load(cfg_path)
         cfg["rounds"] = 2
+        cfg["provider"] = "mock"            # hermetic: no GPU/Ollama
+        cfg.setdefault("isolation", {})["mode"] = "host"
         state, status = run_experiment(cfg, workdir)
         assert status == "finished", status
         assert state["rounds_done"] == 2
@@ -320,6 +322,8 @@ def t_e2e_miniapp():
     try:
         cfg = cfgmod.load(os.path.join(ROOT, "config-miniapp.yaml"))
         cfg["rounds"] = 2
+        cfg["provider"] = "mock"            # hermetic: no GPU/Ollama
+        cfg.setdefault("isolation", {})["mode"] = "host"
         state, status = run_experiment(cfg, workdir)
         assert status == "finished", status
         reg = state["registry"]
@@ -344,6 +348,8 @@ def t_e2e_resume():
     try:
         cfg = cfgmod.load(os.path.join(ROOT, "config-miniapp.yaml"))
         cfg["rounds"] = 2
+        cfg["provider"] = "mock"            # hermetic: no GPU/Ollama
+        cfg.setdefault("isolation", {})["mode"] = "host"
         # stop right after the first round starts red phase
         import threading
         def stopper():
