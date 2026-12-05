@@ -14,9 +14,9 @@ Two backends with the same interface as runner.Services:
 
 Windows / Docker Desktop compatibility:
   * the CLI is discovered not only via PATH but also in the default Docker
-    Desktop install locations (resources/bin/docker.exe);
+    Desktop install locations (`%ProgramFiles%\\Docker\\Docker\\resources\\bin`);
   * bind-mount host paths are normalized to forward slashes
-    (C:/Users/...:/app), which the Docker Desktop CLI parses reliably both
+    (`C:/Users/...:/app`), which the Docker Desktop CLI parses reliably both
     from PowerShell and from Python subprocess list arguments.
 
 Residual risk (documented in README): a container can still reach host ports
@@ -34,7 +34,7 @@ from .logs import logger
 
 # Candidate docker CLI locations beyond PATH (Docker Desktop on Windows).
 _DOCKER_CANDIDATES = [
-    os.path.join(os.environ.get("ProgramFiles", "C:\\Program Files"),
+    os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"),
                  "Docker", "Docker", "resources", "bin", "docker.exe"),
     os.path.join(os.environ.get("LOCALAPPDATA", ""), "Docker", "resources", "bin", "docker.exe"),
 ]
