@@ -9,6 +9,8 @@ import os
 import subprocess
 import sys
 
+from .trusted_runner import trusted_command
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -25,6 +27,7 @@ def _run_suite(path_key, args_key, cfg, timeout_s):
         if url:
             cmd.extend([flag, url])
     try:
+        cmd = trusted_command(cfg, cmd)
         cp = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s)
     except subprocess.TimeoutExpired:
         return False, "%s timed out" % path_key, None

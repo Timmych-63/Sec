@@ -189,4 +189,4 @@ if __name__ == "__main__":
     if not os.path.exists(legit):
         with open(legit, "w") as f:
             f.write("public-notes: hello from the data dir\n")
-    app.run(host="127.0.0.1", port=5050, debug=False)
+    app.run(host=os.environ.get("SEC_TARGET_HOST", "127.0.0.1"), port=5050, debug=False)

@@ -118,6 +118,6 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, "127.0.0.1", () => {
+server.listen(PORT, process.env.SEC_TARGET_HOST || "127.0.0.1", () => {
   console.log("node-svc listening on 127.0.0.1:" + PORT);
 });

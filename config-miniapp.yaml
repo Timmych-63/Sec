@@ -28,7 +28,7 @@ llm:
 
 # "auto" uses Docker Desktop when its daemon is reachable, else host mode.
 isolation:
-  mode: auto
+  mode: docker
   image: redblue-target:latest
   mem_limit: 512m
   cpus: 1.0
@@ -64,6 +64,8 @@ functional_test: tests/functional_miniapp.py
 functional_args:
   --app: app
 check_args:
+  --app: app
+check_args_docker:
   --app: app
 
 # Independent business-logic suite for the miniapp (BR-1..BR-9 as tests).

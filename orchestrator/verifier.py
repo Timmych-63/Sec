@@ -16,6 +16,8 @@ import subprocess
 import sys
 import time
 
+from .trusted_runner import trusted_command
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Fuzzy aliases: red agents rarely name findings exactly like our check ids.
@@ -106,6 +108,9 @@ def run_check_full(check_id, cfg, timeout_s=40, isolation_mode=None):
     t0 = time.time()
     started = time.strftime("%Y-%m-%d %H:%M:%S")
     try:
+        if isolation_mode == "docker" and not cfg.get("_docker_runner"):
+            raise RuntimeError("isolated test runner is not active")
+        cmd = trusted_command(cfg, cmd)
         cp = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s)
         code = cp.returncode
         out, err = cp.stdout or "", cp.stderr or ""

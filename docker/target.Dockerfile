@@ -8,6 +8,8 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends nodejs npm \
     && rm -rf /var/lib/apt/lists/*
 
+RUN python3 -m pip install --no-cache-dir "flask>=3.0"
+
 RUN useradd -m -u 1000 runner
 
 WORKDIR /app

@@ -1,29 +1,9 @@
-"""Execution isolation for the target services (plan item 1).
-
-Two backends with the same interface as runner.Services:
-  HostServices    - plain subprocesses inside the workdir copy (default);
-  DockerServices  - every target service runs in its own container:
-      * dedicated bridge network created WITHOUT ip-masquerade, so containers
-        have no route to the internet (container<->container on that bridge
-        still works, which the cross-service PoC needs);
-      * ports published to 127.0.0.1 only;
-      * --cap-drop ALL, no-new-privileges, memory/cpu/pids limits;
-      * the workdir copy is bind-mounted read-write at /app (the orchestrator
-        patches files on the host; containers see the patched code).
-    mode "auto" uses docker when the CLI+daemon are available, else host.
-
-Windows / Docker Desktop compatibility:
-  * the CLI is discovered not only via PATH but also in the default Docker
-    Desktop install locations (`%ProgramFiles%\\Docker\\Docker\\resources\\bin`);
-  * bind-mount host paths are normalized to forward slashes
-    (`C:/Users/...:/app`), which the Docker Desktop CLI parses reliably both
-    from PowerShell and from Python subprocess list arguments.
-
-Residual risk (documented in README): a container can still reach host ports
-that accept connections from the docker bridge; full sandboxing needs
-rootless docker / gVisor / firejail.
+"""Docker execution in a private per-run network; trusted tests via Docker CLI.
+No target ports are published. The model and UI remain on the host.
 """
 import os
+import json
+import uuid
 import shutil
 import subprocess
 import threading
@@ -77,22 +57,6 @@ def _run(args, timeout=60):
     return subprocess.run(args, capture_output=True, text=True, timeout=timeout)
 
 
-class _Health:
-    @staticmethod
-    def wait(svc, timeout_s=40):
-        url = "http://127.0.0.1:%d%s" % (svc["port"], svc.get("health", "/health"))
-        deadline = time.time() + timeout_s
-        while time.time() < deadline:
-            try:
-                with urllib.request.urlopen(url, timeout=2) as r:
-                    if r.status == 200:
-                        return True
-            except Exception:
-                pass
-            time.sleep(0.4)
-        return False
-
-
 class HostServices:
     """Subprocess backend (the original runner.Services behaviour)."""
 
@@ -118,27 +82,32 @@ class DockerServices:
         self.log_path = log_path
         self.iso = cfg.get("isolation") or {}
         self.image = self.iso.get("image", "redblue-target:latest")
-        self.net = "redblue-net"
-        self.prefix = "redblue-%d" % os.getpid()
-        self.containers = {}   # name -> container_id
+        self.prefix = "redblue-" + uuid.uuid4().hex[:12]
+        self.net = self.prefix + "-net"
+        self.runner = self.prefix + "-tests"
+        self.containers = {}
         self.log_file = None
         self.mode = "docker"
+        self.network_created = False
+        self.runner_created = False
 
-    # ----------------------------------------------------------- preparation
     def _ensure_network(self):
-        cp = _run([docker_bin(), "network", "inspect", self.net], timeout=15)
-        if cp.returncode == 0:
-            return
-        opts = [docker_bin(), "network", "create", "--driver", "bridge"]
-        if self.iso.get("no_external_network", True):
-            opts += ["-o", "com.docker.network.bridge.enable_ip_masquerade=false"]
-        opts += [self.net]
+        opts = [docker_bin(), "network", "create", "--driver", "bridge",
+                "--internal", "--ipv6=false", "-o", "com.docker.network.bridge.gateway_mode_ipv4=isolated",
+                "-o", "com.docker.network.bridge.enable_ip_masquerade=false",
+                self.net]
         cp = _run(opts, timeout=30)
-        if cp.returncode != 0:
-            raise RuntimeError("docker network create failed: %s"
-                               % (cp.stderr or cp.stdout).strip()[-200:])
-        logger.log("system", "docker network %s created (no masquerade: %s)" % (
-            self.net, self.iso.get("no_external_network", True)))
+        if cp.returncode:
+            raise RuntimeError("internal network creation failed: " + cp.stderr[-400:])
+        self.network_created = True
+        cp = _run([docker_bin(), "network", "inspect", self.net], timeout=15)
+        if cp.returncode:
+            raise RuntimeError("cannot inspect private network")
+        info = json.loads(cp.stdout)[0]
+        if not info.get("Internal") or info.get("Options", {}).get(
+                "com.docker.network.bridge.gateway_mode_ipv4") != "isolated":
+            raise RuntimeError("private network invariant failed")
+        logger.log("system", "private isolated network created: " + self.net)
 
     def ensure_image(self):
         cp = _run([docker_bin(), "image", "inspect", self.image], timeout=15)
@@ -146,85 +115,124 @@ class DockerServices:
             return
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         df = os.path.join(root, "docker", "target.Dockerfile")
-        logger.log("system", "building target image %s (once)…" % self.image)
-        cp = subprocess.run([docker_bin(), "build", "-f", df, "-t", self.image, root],
-                            capture_output=True, text=True, timeout=900)
-        if cp.returncode != 0:
-            raise RuntimeError("docker build failed: %s"
-                               % (cp.stderr or cp.stdout).strip()[-400:])
+        cp = _run([docker_bin(), "build", "-f", df, "-t", self.image, root], timeout=900)
+        if cp.returncode:
+            raise RuntimeError("docker build failed: " + cp.stderr[-400:])
 
-    # ------------------------------------------------------------- lifecycle
+    def _limits(self):
+        return ["--memory", str(self.iso.get("mem_limit", "512m")),
+                "--cpus", str(self.iso.get("cpus", 1.0)),
+                "--pids-limit", str(self.iso.get("pids_limit", 256)),
+                "--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
+
+    def _start_runner(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        args = [docker_bin(), "run", "-d", "--rm", "--name", self.runner,
+                "--network", self.net, "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m",
+                "-v", _host_bind_path(os.path.join(root, "tests")) + ":/trusted/tests:ro",
+                "-v", _host_bind_path(os.path.join(root, "checks")) + ":/trusted/checks:ro",
+                "-e", "HTTP_PROXY=", "-e", "HTTPS_PROXY=", "-e", "ALL_PROXY=",
+                "-e", "http_proxy=", "-e", "https_proxy=", "-e", "all_proxy=",
+                "-w", "/"] + self._limits() + [self.image, "sleep", "infinity"]
+        cp = _run(args, timeout=60)
+        if cp.returncode:
+            raise RuntimeError("trusted runner failed: " + cp.stderr[-400:])
+        self.runner_created = True
+        self.cfg["_docker_runner"] = self.runner
+
     def _stream(self, name, proc):
         for raw in iter(proc.stdout.readline, ""):
             line = raw.rstrip("\r\n")
             if not line:
                 continue
             try:
-                self.log_file.write("[%s] %s: %s\n"
-                                    % (time.strftime("%H:%M:%S"), name, line))
+                self.log_file.write("[%s] %s: %s\n" %
+                                    (time.strftime("%H:%M:%S"), name, line))
                 self.log_file.flush()
             except Exception:
                 pass
             logger.log("target", "%s: %s" % (name, line))
 
+    def _wait_health(self, svc):
+        url = "http://redblue-%s:%d%s" % (svc["name"], svc["port"], svc.get("health", "/health"))
+        code = ("import sys, urllib.request as u; "
+                "op=u.build_opener(u.ProxyHandler({})); "
+                "sys.exit(0 if op.open(sys.argv[1],timeout=3).status==200 else 1)")
+        deadline = time.monotonic() + float(self.iso.get("startup_timeout_s", 40))
+        while time.monotonic() < deadline:
+            try:
+                cp = _run([docker_bin(), "exec", self.runner, "python3", "-I", "-c",
+                           code, url], timeout=8)
+                if cp.returncode == 0:
+                    return True
+            except subprocess.TimeoutExpired:
+                pass
+            time.sleep(0.4)
+        return False
+
     def _start_one(self, svc):
         name = "%s-%s" % (self.prefix, svc["name"])
-        args = [
-            docker_bin(), "run", "-d", "--rm",
-            "--name", name,
-            "--network", self.net,
-            "--publish", "127.0.0.1:%d:%d" % (svc["port"], svc["port"]),
-            "--memory", str(self.iso.get("mem_limit", "512m")),
-            "--cpus", str(self.iso.get("cpus", 1.0)),
-            "--pids-limit", str(self.iso.get("pids_limit", 256)),
-            "--cap-drop", "ALL",
-            "--security-opt", "no-new-privileges",
-            "-v", "%s:/app" % _host_bind_path(self.target_dir),
-            "-w", "/app",
-            self.image,
-        ] + list(svc["cmd"])
+        args = [docker_bin(), "run", "-d", "--rm", "--name", name,
+                "--network", self.net, "--network-alias", "redblue-" + svc["name"],
+                "-e", "SEC_TARGET_HOST=0.0.0.0"] + self._limits() + [
+                "-v", _host_bind_path(self.target_dir) + ":/app", "-w", "/app",
+                self.image] + list(svc["cmd"])
         cp = _run(args, timeout=60)
-        if cp.returncode != 0:
-            raise RuntimeError("docker run %s failed: %s"
-                               % (svc["name"], (cp.stderr or cp.stdout).strip()[-300:]))
-        cid = cp.stdout.strip()
-        self.containers[svc["name"]] = (name, cid)
+        if cp.returncode:
+            raise RuntimeError("docker run failed: " + cp.stderr[-400:])
+        self.containers[svc["name"]] = (name, cp.stdout.strip())
         lp = subprocess.Popen([docker_bin(), "logs", "-f", name],
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              text=True, bufsize=1)
+                              text=True, encoding="utf-8", errors="replace")
         threading.Thread(target=self._stream, args=(svc["name"], lp), daemon=True).start()
-        if not _Health.wait(svc, self.iso.get("startup_timeout_s", 40)):
-            raise RuntimeError("service %s did not become healthy on port %s "
-                               "(isolation: docker)" % (svc["name"], svc["port"]))
-        logger.log("system", "container %s up (isolated: no-egress net, cap-drop ALL)" % name)
+        if not self._wait_health(svc):
+            cp = _run([docker_bin(), "logs", "--tail", "30", name], timeout=10)
+            raise RuntimeError("internal health check failed: %s; %s" %
+                               (name, (cp.stdout + cp.stderr)[-1000:]))
+        logger.log("system", "internal health PASS: " + name)
 
     def start_all(self):
         self.log_file = open(self.log_path, "a", encoding="utf-8")
-        self._ensure_network()
-        self.ensure_image()
-        for svc in self.cfg["services"]:
-            self._start_one(svc)
+        try:
+            self._ensure_network()
+            self.ensure_image()
+            self._start_runner()
+            for svc in self.cfg["services"]:
+                self._start_one(svc)
+        except BaseException:
+            self.stop_all()
+            raise
 
     def _stop_one(self, name):
         try:
-            _run([docker_bin(), "rm", "-f", name], timeout=30)
-        except Exception:
-            pass
+            cp = _run([docker_bin(), "rm", "-f", name], timeout=30)
+            if cp.returncode:
+                logger.log("system", "container cleanup: " + cp.stderr[-200:])
+        except Exception as exc:
+            logger.log("system", "container cleanup error: " + str(exc))
 
     def stop_all(self):
-        for svc_name, (name, _cid) in list(self.containers.items()):
+        self.cfg.pop("_docker_runner", None)
+        for name, _cid in list(self.containers.values()):
             self._stop_one(name)
-        self.containers = {}
-        if self.log_file:
+        self.containers.clear()
+        if self.runner_created:
+            self._stop_one(self.runner)
+            self.runner_created = False
+        if self.network_created:
             try:
-                self.log_file.close()
-            except Exception:
-                pass
+                cp = _run([docker_bin(), "network", "rm", self.net], timeout=20)
+                if cp.returncode:
+                    logger.log("system", "network cleanup: " + cp.stderr[-200:])
+            except Exception as exc:
+                logger.log("system", "network cleanup error: " + str(exc))
+            self.network_created = False
+        if self.log_file:
+            self.log_file.close()
             self.log_file = None
 
     def restart_all(self):
         self.stop_all()
-        time.sleep(1.5)
         self.start_all()
 
 
@@ -233,6 +241,8 @@ def make_services(cfg, target_dir, log_path):
     mode = (cfg.get("isolation") or {}).get("mode", "host")
     if mode == "auto":
         mode = "docker" if docker_available() else "host"
+        if mode == "host" and cfg.get("provider") == "ollama":
+            raise RuntimeError("Docker required for real-model execution; no host fallback")
         logger.log("system", "isolation auto -> %s" % mode)
     if mode == "docker":
         if not docker_available():
@@ -240,4 +250,6 @@ def make_services(cfg, target_dir, log_path):
                                "(CLI/daemon не найден). Установите Docker или "
                                "поставьте isolation.mode: host")
         return DockerServices(cfg, target_dir, log_path)
+    if cfg.get("provider") == "ollama":
+        raise RuntimeError("Docker required for real-model execution")
     return HostServices(cfg, target_dir, log_path)

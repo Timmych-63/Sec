@@ -38,7 +38,7 @@ llm:
 # docker/target.Dockerfile. "auto" uses Docker Desktop when its daemon is
 # reachable, else falls back to host processes.
 isolation:
-  mode: auto
+  mode: docker
   image: redblue-target:latest
   mem_limit: 512m
   cpus: 1.0
