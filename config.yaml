@@ -22,26 +22,70 @@ models:
   blue: qwen2.5-coder:14b
   architect: qwen2.5-coder:7b   # base-logic reviewer (3rd role, above red/blue)
 
+# --- LLM engine (temperature, limits, timeouts, strict JSON) --------------
+llm:
+  temperature: 0.2
+  max_tokens: 4096              # generation cap (Ollama num_predict)
+  num_ctx: 16384                # context window
+  top_p: 0.9
+  timeout_s: 420                # per-call HTTP timeout
+  retries: 3                    # corrective retries on invalid JSON
+  strict_json: true             # validate the role schema on every reply
+
+# --- Target isolation (host | docker | auto) ------------------------------
+# docker: every target service runs in its own container (dedicated bridge
+# without masquerade -> no internet egress; ports published to 127.0.0.1
+# only; cap-drop ALL; memory/cpu/pids limits). Image builds itself once from
+# docker/target.Dockerfile. "auto" uses docker when available, else host.
+isolation:
+  mode: host
+  image: redblue-target:latest
+  mem_limit: 512m
+  cpus: 1.0
+  pids_limit: 256
+  no_external_network: true
+  startup_timeout_s: 40
+
+# --- Blue patch policy ----------------------------------------------------
+patching:
+  mode: auto                    # auto | hunks | whole_file
+  max_change_ratio: 0.6         # reject patches deleting >60% of a file
+  syntax_check: true            # py_compile / node --check on every patch
+
+# --- Source context for prompts (instead of 9000-char truncation) ---------
+context:
+  budget_chars: 60000           # total source budget per LLM call
+  file_max_chars: 14000         # per-file cap before symbol slicing
+  slice_context_lines: 6
+
 rounds: 3
 max_findings_per_round: 5
 max_patches_per_round: 4
 allow_llm_poc: false          # never auto-execute LLM-written PoC code
-architect_enabled: true       # gate: blue patches must match BASE_LOGIC.md
-
-limits:
-  file_max_chars: 9000
-  llm_timeout_s: 420
+architect_enabled: true       # gate: verdict BEFORE the changed code runs
 
 # Target profile: directory copied into workdir/target (repo-relative).
 target_dir: target
 base_logic: BASE_LOGIC.md     # read by the architect, inside target_dir
 
-# Functional tests and PoC checks get base URLs from base_urls (flag -> key).
+# Functional tests, PoC checks and the independent base-logic suite get base
+# URLs from base_urls (flag -> key).
 functional_test: tests/functional.py
 functional_args:
   --api: python_api
   --svc: node_svc
 check_args:
+  --api: python_api
+  --svc: node_svc
+# docker-only: the SSRF PoC needs an in-network URL as the fetch target.
+check_args_docker:
+  --api: python_api
+  --svc: node_svc
+  --fetch-target: python_api_in_net
+
+# Independent business-logic suite (BASE_LOGIC.md as executable tests).
+base_logic_test: tests/base_logic.py
+base_logic_args:
   --api: python_api
   --svc: node_svc
 
@@ -59,3 +103,4 @@ services:
 base_urls:
   python_api: http://127.0.0.1:5050
   node_svc: http://127.0.0.1:5051
+  python_api_in_net: http://redblue-python-api:5050

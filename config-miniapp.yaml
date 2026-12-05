@@ -9,15 +9,39 @@ models:
   blue: qwen2.5-coder:14b
   architect: hermes3:8b         # Nous Hermes 3 reviews the patches (ollama pull hermes3:8b)
 
+# LLM engine (temperature, limits, timeouts, strict JSON) — see config.yaml.
+llm:
+  temperature: 0.2
+  max_tokens: 4096
+  num_ctx: 16384
+  timeout_s: 420
+  retries: 3
+  strict_json: true
+
+isolation:
+  mode: host
+  image: redblue-target:latest
+  mem_limit: 512m
+  cpus: 1.0
+  pids_limit: 256
+  no_external_network: true
+  startup_timeout_s: 40
+
+patching:
+  mode: auto
+  max_change_ratio: 0.6
+  syntax_check: true
+
+context:
+  budget_chars: 60000
+  file_max_chars: 14000
+  slice_context_lines: 6
+
 rounds: 3
 max_findings_per_round: 5
 max_patches_per_round: 4
 allow_llm_poc: false
 architect_enabled: true
-
-limits:
-  file_max_chars: 9000
-  llm_timeout_s: 420
 
 target_dir: target/miniapp
 base_logic: BASE_LOGIC.md
@@ -26,6 +50,11 @@ functional_test: tests/functional_miniapp.py
 functional_args:
   --app: app
 check_args:
+  --app: app
+
+# Independent business-logic suite for the miniapp (BR-1..BR-9 as tests).
+base_logic_test: tests/base_logic_miniapp.py
+base_logic_args:
   --app: app
 
 services:
